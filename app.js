@@ -514,6 +514,9 @@ function normalizeConversation(c,idx){
     unread:Math.max(0,Number(c&&c.unread)||0),
     /* v140：每位联系人/群聊独立聊天背景，安全校验后保存；默认无背景 */
     background:safeBackgroundCSS(c&&c.background)||null,
+    /* v156：用户自己的昵称/头像按联系人独立保存；null 表示沿用全局默认，兼容老存档 */
+    selfName:String((c&&c.selfName)||'').slice(0,24)||null,
+    selfAvatar:safeImageSrc(c&&c.selfAvatar)||null,
     /* v123：用户新增的联系人带独立灵感拾取分类；默认联系人不带该标记，行为与旧版完全一致 */
     inspOwn:type==='single'&&!!(c&&c.inspOwn)
   };
@@ -861,6 +864,14 @@ function activeConv(){
   return list.find(c=>c.id===ui.convId)||list[0]||null;
 }
 function convById(id){return (state.conversations||[]).find(c=>c.id===id)||null;}
+/* v156：用户自己的昵称/头像按联系人独立；会话未单独设置时回退全局默认，兼容老存档 */
+function selfIdentity(conv){
+  const c=conv||activeConv();
+  return {
+    name:(c&&c.selfName)||state.config.selfName||'我',
+    avatar:(c&&c.selfAvatar)||state.config.selfAvatar||null
+  };
+}
 /* v110：专属字卡库是独立页面，不再挂在字卡库顶部模块栏。
    ownConvId 指向当前正在查看的联系人（仅单聊）；所有归属判断统一走这里。 */
 function ownConv(){
@@ -2183,7 +2194,7 @@ function openIncomingCall(mode){
   if(ui.call)return;
   const conv=activeConv();if(!conv)return;
   const c=state.config;
-  const me=c.selfName||'我',peer=(conv&&conv.name)||c.otherName||'对方';
+  const me=selfIdentity(conv).name,peer=(conv&&conv.name)||c.otherName||'对方';
   stopCallRuntime();
   ui.call={mode:mode||(Math.random()<0.5?'voice':'video'),status:'ringing',role:'incoming',convId:conv.id,startedAt:Date.now(),connectedAt:0,autoHangupAt:0,mini:false,miniStyle:'vertical',miniX:0,miniY:0};
   pauseIncomingCall(); /* 来电建立，暂停来电周期 */
@@ -2293,7 +2304,7 @@ function finishReply(force,convId){
   }
   const tpls=pokeTemplates();
   if(tpls.length&&Math.random()*100<POKE_RATE){
-    const text=pokeText(tpls[Math.floor(Math.random()*tpls.length)],c.selfName||'我');
+    const text=pokeText(tpls[Math.floor(Math.random()*tpls.length)],selfIdentity(conv).name);
     msgs.push({id:uid(),role:'other',type:'poke',text:text,ts:Date.now(),read:false,memberId:null,quote:null});
     saveState();bumpUnread(conv.id);if(active&&!document.hidden)renderChat();notify(text,null,conv);
     /* 拍一拍只是额外一条，不占用本次回复：后面继续按 replyCount 发文字，最后一条落地时统一 stopTyping */
@@ -2485,29 +2496,23 @@ function renderSpellLibrary(){
   const hint=card.querySelector('.spell-hint'),grid=card.querySelector('.spell-grid'),title=card.querySelector('.spell-group-title');
   if(title)title.textContent='我的拼字库 · '+arr.length+' 个';
   if(grid)grid.innerHTML=arr.length?arr.map((w,i)=>'<span class="spell-word"><span class="spell-word-text">'+esc(w)+'</span><span class="spell-word-tools"><button class="spell-word-tool" data-act="spell-word-edit" data-idx="'+i+'" aria-label="修改">'+ic('edit',12)+'</button><button class="spell-word-tool danger" data-act="spell-word-del" data-idx="'+i+'" aria-label="删除">'+ic('trash',12)+'</button></span></span>').join(''):'<div class="spell-empty">字库为空，请在上方添加词汇</div>';
-  if(hint)hint.textContent='建议只添加简短词汇（6个字以内），mj在拼字时可能有些笨，字数越少他们越容易理解。数量不限，可自由添加、修改和删除；开启拼字后系统会从字库内完全随机抽取，人为无法操控。';
+  if(hint)hint.textContent='支持批量输入，每行一条。建议只添加简短词汇（6个字以内），mj在拼字时可能有些笨，字数越少他们越容易理解。数量不限，可自由添加、修改和删除；开启拼字后系统会从字库内完全随机抽取，人为无法操控。';
 }
 function openSpellLibrary(){
   showModal('<div class="modal-card spell-library"><h3>拼字字库</h3>'+
     '<p class="modal-hint spell-hint"></p>'+
-    '<div class="spell-add"><input class="text-input" data-role="spell-new" placeholder="输入要添加的词汇"><button class="btn primary" data-act="spell-word-add">添加</button>'+
+    '<div class="spell-add"><textarea class="text-input" data-role="spell-new" placeholder="输入要添加的词汇，每行一条" rows="2"></textarea><button class="btn primary" data-act="spell-word-add">添加</button>'+
       '<button class="mini-btn" data-act="spell-import">'+ic('upload',14)+'批量导入</button></div>'+
     '<div class="spell-scroll"><div class="spell-group"><div class="spell-group-title"></div><div class="spell-grid"></div></div></div>'+
     '<div class="modal-actions"><button class="btn primary" data-act="modal-close">完成</button></div></div>');
   renderSpellLibrary();
 }
-/* v140：拼字字库批量导入，入口与字卡库一致（先说明再选文件，支持 TXT / JSON） */
+/* v154：拼字字库批量导入只支持 TXT 词库，已去掉 JSON 格式识别（先说明再选文件） */
 function parseSpellText(text){
   return String(text||'').split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
 }
-function parseSpellJSON(data){
-  if(!data||typeof data!=='object')return [];
-  if(Array.isArray(data))return data.map(x=>typeof x==='string'?x:(x&&x.text)).filter(Boolean);
-  const arr=data.spellWords||data.words||data.customReplies||data.cards||data.items;
-  if(!Array.isArray(arr))return [];
-  return arr.map(x=>typeof x==='string'?x:(x&&x.text)).filter(Boolean);
-}
-function mergeSpellWords(list){
+function mergeSpellWords(list,label){
+  const verb=label||'导入';
   const incoming=(list||[]).map(w=>String(w==null?'':w).trim().slice(0,50)).filter(Boolean);
   if(!incoming.length){toast('没有可导入的词汇');return;}
   const words=(state.spellWords||[]).slice();
@@ -2515,16 +2520,10 @@ function mergeSpellWords(list){
   incoming.forEach(w=>{if(seen.has(w)){dup++;return;}seen.add(w);words.push(w);added++;});
   state.spellWords=words;
   saveState();flushSave();openSpellLibrary();
-  toast('导入 '+added+' 个'+(dup?' · 去重 '+dup+' 个':''));
+  toast(verb+' '+added+' 个'+(dup?' · 去重 '+dup+' 个':''));
 }
 function doImportSpellTXT(file){
   file.text().then(txt=>mergeSpellWords(parseSpellText(txt))).catch(()=>toast('读取失败'));
-}
-function doImportSpellJSON(file){
-  file.text().then(txt=>{
-    let data;try{data=JSON.parse(txt);}catch(e){toast('JSON 格式无效');return;}
-    mergeSpellWords(parseSpellJSON(data));
-  }).catch(()=>toast('读取失败'));
 }
 function openSpellWordEditor(idx){
   const word=(state.spellWords||[])[idx];if(word==null)return;
@@ -2917,7 +2916,7 @@ function avatarHTML(src,name,color,size,attr){
 function renderConversations(){
   const rows=(state.conversations||[]).filter(conv=>conv.type!=='group').map(conv=>{
     const msgs=convMessages(conv),last=msgs[msgs.length-1];
-    const preview=last?(last.role==='user'?esc(state.config.selfName||'我')+'：':'')+esc(messagePreview(last)):'暂无消息';
+    const preview=last?(last.role==='user'?esc(selfIdentity(conv).name)+'：':'')+esc(messagePreview(last)):'暂无消息';
     const time=last?fmtTime(last.ts):'';
     const members=conv.type==='group'?(conv.members||[]).length:0;
     const avatarSrc=conv.type==='group'&&conv.avatar?conv.avatar:(conv.type==='group'&&conv.members&&conv.members[0]&&conv.members[0].avatar)||conv.avatar;
@@ -2972,7 +2971,7 @@ function bubbleWrapHTML(inner,m,skipReactions,isolatedPoke){
 function messageHTML(m){
   const c=state.config,conv=activeConv(),mine=m.role==='user';
   let name,avatar,color;
-  if(mine){name=c.selfName;avatar=c.selfAvatar;color='#9a9a9a';}
+  if(mine){const me=selfIdentity(conv);name=me.name;avatar=me.avatar;color='#9a9a9a';}
   else if(conv&&conv.type==='group'){
     const mem=(conv.members||[]).find(x=>x.id===m.memberId)||(conv.members||[])[0];
     name=mem&&mem.name||'群员';avatar=mem&&mem.avatar;color=mem&&mem.color||'#8c8c8c';
@@ -3310,7 +3309,7 @@ function renderCalendar(){
   /* v109：对方小记按联系人分组，并列显示；旧数据无 convId 的归入第一个联系人 */
   const convs=diaryConvIds().map(id=>convById(id)).filter(Boolean);
   const otherOf=id=>day.entries.filter(e=>e.who==='other'&&(e.convId||convs[0]&&convs[0].id)===id).slice().sort((a,b)=>b.ts-a.ts);
-  const selfName=state.config.selfName||'我';
+  const selfName=selfIdentity(activeConv()).name;
   const entryHTML=(e,who)=>'<div class="diary-entry '+(who==='self'?'mine':'theirs')+'">'+
     '<div class="diary-entry-top"><span class="diary-emoji">'+esc(e.emoji)+'</span><span class="diary-status">'+esc(e.status||'心情')+'</span><span class="diary-time">'+fmtTime(e.ts)+'</span></div>'+
     (e.text?'<div class="diary-text">'+esc(e.text).replace(/\n/g,'<br>')+'</div>':'')+
@@ -3360,7 +3359,7 @@ function openDiaryModal(key){
   const emojis=DIARY_MOOD_EMOJIS.map(e=>'<button class="mood-emoji'+(ui.diaryEmoji===e?' sel':'')+'" data-act="diary-emoji" data-emoji="'+esc(e)+'">'+esc(e)+'</button>').join('');
   const statuses=(state.diaryStatuses||[]).map(s=>'<button class="mood-status'+(ui.diaryStatus===s?' sel':'')+'" data-act="diary-status" data-status="'+esc(s)+'">'+esc(s)+'</button>').join('');
   showModal('<div class="modal-card diary-modal"><h3>'+d.m+'月'+d.d+'日 · 记录心情</h3>'+
-    '<p class="modal-hint">'+esc(state.config.selfName||'我')+'的小记 · 今日最多可更换 '+DIARY_SELF_LIMIT+' 次'+(left?'，还剩 '+left+' 次':'，次数已用完')+'（每次记录都会保留）</p>'+
+    '<p class="modal-hint">'+esc(selfIdentity(activeConv()).name)+'的小记 · 今日最多可更换 '+DIARY_SELF_LIMIT+' 次'+(left?'，还剩 '+left+' 次':'，次数已用完')+'（每次记录都会保留）</p>'+
     (left>0?
       '<div class="mood-field"><label>心情贴纸（固定 8 种）</label><div class="mood-emoji-row">'+emojis+'</div></div>'+
       '<div class="mood-field"><label>心情状态（可自行添加，添加后双方共用）</label><div class="mood-status-row">'+statuses+'</div>'+
@@ -3869,10 +3868,11 @@ function go(name){
 
 /* ----------------------------------------------------------------- actions */
 function openProfileEditor(who,convId){
-  const c=state.config,isSelf=who==='self';
+  const isSelf=who==='self';
   const conv=convById(convId)||activeConv();
-  ui.profileTarget=isSelf?null:(conv&&conv.id);
-  const name=(isSelf?c.selfName:(conv&&conv.name))||'',src=isSelf?c.selfAvatar:(conv&&conv.avatar);
+  ui.profileTarget=(conv&&conv.id)||null;
+  const me=isSelf?selfIdentity(conv):null;
+  const name=(isSelf?me.name:(conv&&conv.name))||'',src=isSelf?me.avatar:(conv&&conv.avatar);
   showModal('<div class="modal-card"><h3>'+(isSelf?'我的资料':'对方资料')+'</h3>'+
     '<div class="profile-edit">'+
       '<button class="profile-avatar" data-act="profile-avatar-pick" data-who="'+who+'">'+(src?'<img src="'+esc(src)+'" alt="">':'<span>'+esc(String(name||'?').slice(0,1))+'</span>')+'</button>'+
@@ -3907,10 +3907,11 @@ function contactProfileBlock(who,label,name,src,avatarAct){
     '<button class="mini-btn" data-act="contact-avatar-clear" data-who="'+who+'">清除头像</button></div></div>';
 }
 function openContactEditor(conv){
-  const c=state.config;
   const editing=!!conv;
   ui.editingContactId=editing?conv.id:null;
-  ui.contactDraft={type:'single',selfAvatar:c.selfAvatar,otherAvatar:editing?conv.avatar:null,selfName:c.selfName,otherName:editing?conv.name:'对方'};
+  /* v156：新增联系人时我的昵称/头像留全局默认，不继承当前会话，保证每位联系人独立设立 */
+  const me=editing?selfIdentity(conv):{name:state.config.selfName||'我',avatar:state.config.selfAvatar||null};
+  ui.contactDraft={type:'single',selfAvatar:me.avatar,otherAvatar:editing?conv.avatar:null,selfName:me.name,otherName:editing?conv.name:'对方'};
   showModal('<div class="modal-card"><h3>'+(editing?'编辑联系人':'新增联系人')+'</h3>'+
     '<div class="contact-editor">'+contactProfileBlock('self','我的昵称',ui.contactDraft.selfName,ui.contactDraft.selfAvatar,'contact-avatar-pick')+
       contactProfileBlock('other','对方昵称',ui.contactDraft.otherName,ui.contactDraft.otherAvatar,'contact-avatar-pick')+'</div>'+
@@ -4180,7 +4181,6 @@ const ACTIONS={
     const selfNameEl=box.querySelector('[data-role=self-name]'),otherNameEl=box.querySelector('[data-role=other-name]');
     const selfName=(selfNameEl&&selfNameEl.value.trim().slice(0,24))||'我',otherName=(otherNameEl&&otherNameEl.value.trim().slice(0,24))||'对方';
     const d=ui.contactDraft;
-    state.config.selfName=selfName;state.config.selfAvatar=d.selfAvatar;
     let conv=ui.editingContactId?convById(ui.editingContactId):null;
     if(conv){
       const oldName=conv.name;
@@ -4197,6 +4197,8 @@ const ACTIONS={
       conv=normalizeConversation({id:uid(),type:'single',name:otherName,avatar:d.otherAvatar,color:ACCENTS[(state.conversations||[]).length%ACCENTS.length],members:[],messages:[],inspOwn:true});
       (state.conversations||(state.conversations=[])).push(conv);
     }
+    /* v156：我的昵称/头像写入该联系人自己的会话，不影响其他联系人 */
+    conv.selfName=selfName;conv.selfAvatar=d.selfAvatar;
     ui.convId=conv.id;syncConfigToConv(conv);
     saveState();closeModal();renderConversations();go('chat');toast(ui.editingContactId?'资料已更新':'已添加联系人');
   },
@@ -4265,8 +4267,8 @@ const ACTIONS={
       const who=t.dataset.who,src=await readImage(f,256);
       const box=t.closest('.profile-edit'),btn=box.querySelector('.profile-avatar');
       const input=box.querySelector('[data-role=profile-name]');
-      if(who==='self')state.config.selfAvatar=src;else{
-        const conv=convById(ui.profileTarget)||activeConv();
+      const conv=convById(ui.profileTarget)||activeConv();
+      if(who==='self'){if(conv)conv.selfAvatar=src;else state.config.selfAvatar=src;}else{
         if(conv){conv.avatar=src;syncConfigToConv(conv);}
       }
       saveState();setProfileAvatarPreview(btn,src,input?input.value:'');
@@ -4275,8 +4277,8 @@ const ACTIONS={
   'profile-avatar-clear':t=>{
     const who=t.dataset.who,box=t.closest('.profile-edit'),btn=box.querySelector('.profile-avatar');
     const input=box.querySelector('[data-role=profile-name]');
-    if(who==='self')state.config.selfAvatar=null;else{
-      const conv=convById(ui.profileTarget)||activeConv();
+    const conv=convById(ui.profileTarget)||activeConv();
+    if(who==='self'){if(conv)conv.selfAvatar=null;else state.config.selfAvatar=null;}else{
       if(conv){conv.avatar=null;syncConfigToConv(conv);}
     }
     saveState();setProfileAvatarPreview(btn,null,input?input.value:'');
@@ -4286,8 +4288,8 @@ const ACTIONS={
     const input=box.querySelector('[data-role=profile-name]');
     const name=input?input.value.trim().slice(0,24):'';
     if(!name){toast('昵称不能为空');return;}
-    if(who==='self')state.config.selfName=name;else{
-      const conv=convById(ui.profileTarget)||activeConv();
+    const conv=convById(ui.profileTarget)||activeConv();
+    if(who==='self'){if(conv)conv.selfName=name;else state.config.selfName=name;}else{
       if(conv){
         const oldName=conv.name;
         conv.name=name;syncConfigToConv(conv);
@@ -4321,7 +4323,7 @@ const ACTIONS={
     const conv=activeConv();if(!conv)return;
     const lines=convMessages(conv).map(m=>{
       let who=conv.name;
-      if(m.role==='user')who=state.config.selfName||'我';
+      if(m.role==='user')who=selfIdentity(conv).name;
       else if(conv.type==='group'){
         const mem=(conv.members||[]).find(x=>x.id===m.memberId)||(conv.members||[])[0];
         who=mem&&mem.name||'群员';
@@ -4394,19 +4396,11 @@ const ACTIONS={
   'card-add':()=>openCardEditor(''),
   'spell-open':()=>openSpellLibrary(),
   'spell-library-reopen':()=>openSpellLibrary(),
-  'spell-import':()=>openMenu([
-    {icon:'upload',label:'导入 TXT 词库',act:'spell-import-txt'},
-    {icon:'upload',label:'导入 JSON 词库',act:'spell-import-json'}
-  ]),
+  'spell-import':()=>alertBox('导入 TXT 词库','仅支持 .txt 文件。每行一个词汇，空行自动忽略；导入时自动去重，已有词汇不会被覆盖。',()=>pickFile('.txt,text/plain',doImportSpellTXT)),
   'spell-import-txt':()=>alertBox('导入 TXT 词库','仅支持 .txt 文件。每行一个词汇，空行自动忽略；导入时自动去重，已有词汇不会被覆盖。',()=>pickFile('.txt,text/plain',doImportSpellTXT)),
-  'spell-import-json':()=>alertBox('导入 JSON 词库','支持字符串数组，或含 spellWords / words / customReplies / cards / items 字段的对象（元素可为字符串或含 text 字段的对象）。导入时自动去重，已有词汇不会被覆盖。',()=>pickFile('.json,application/json',doImportSpellJSON)),
   'spell-word-add':()=>{
     const card=$('.modal-card.spell-library'),inp=card&&$('[data-role=spell-new]',card);
-    const w=inp?String(inp.value||'').trim().slice(0,50):'';
-    if(!w){toast('请输入词汇');return;}
-    if((state.spellWords||[]).indexOf(w)>=0){toast('该词汇已存在');return;}
-    state.spellWords=(state.spellWords||[]).concat([w]);
-    saveState();if(inp)inp.value='';renderSpellLibrary();toast('已添加');
+    mergeSpellWords(parseSpellText(inp?inp.value:''),'添加');
   },
   'spell-word-edit':t=>openSpellWordEditor(Number(t.dataset.idx)),
   'spell-word-save':t=>{
