@@ -334,14 +334,34 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
 .read.tick{color:var(--muted)}
 .read.tick.done{color:var(--text)}
 .read.tick svg{width:12px;height:12px;stroke-width:1.8}
+/* 已读文案与消息时间戳：浅色纯黑、深色纯白。
+   自定义气泡样式在 <head> 后注入，注入层末尾同步追加同款保护规则，避免被用户代码覆盖。 */
+.chat-canvas .meta,
+.chat-canvas .meta .ts,
+.chat-canvas .meta .read,
+.chat-canvas .meta .read.tick,
+.chat-canvas .meta .read.tick.done{color:#000!important}
+:root[data-theme="dark"] .chat-canvas .meta,
+:root[data-theme="dark"] .chat-canvas .meta .ts,
+:root[data-theme="dark"] .chat-canvas .meta .read,
+:root[data-theme="dark"] .chat-canvas .meta .read.tick,
+:root[data-theme="dark"] .chat-canvas .meta .read.tick.done{color:#fff!important}
 .bubble-wrap{position:relative;display:inline-block;max-width:100%;vertical-align:bottom}
 /* 自定义气泡布局上下文：真实聊天（html.custom-bubble）与实时预览（#bubble-preview.custom-bubble）
    共用同一组规则。给气泡父级一个确定宽度，用户代码里的 max-width:80% 才不会收缩成竖排；
    左右对齐仍由 msg-in / msg-out 决定，用户代码无需任何改写。 */
 .custom-bubble .msg-body{width:calc(100% - 37px);max-width:calc(100% - 37px)}
-.custom-bubble .bubble-wrap{display:flex;width:100%;max-width:100%}
-.custom-bubble .msg-out .bubble-wrap{justify-content:flex-end}
-.custom-bubble .msg-in .bubble-wrap{justify-content:flex-start}
+/* 气泡wrap 改为纵向 flex：情绪反应作为第一个子项固定在气泡正上方，
+   气泡仍是第二个子项并保持 max-width:80% 的收缩宽度；
+   横向对齐用 align-items 控制，用户气泡 CSS 不会把反应挤到气泡侧面。 */
+.custom-bubble .bubble-wrap{display:flex;flex-direction:column;width:100%;max-width:100%}
+.custom-bubble .bubble-wrap.msg-out{align-items:flex-end}
+.custom-bubble .bubble-wrap.msg-in{align-items:flex-start}
+.custom-bubble .bubble-wrap.msg-out>.msg-reactions{margin-left:0;margin-right:2px}
+/* 自定义气泡下 bubble-wrap 撑满消息正文，工具条若仍按 wrap 居中会跑到气泡左边；
+   改为按气泡所在侧贴边，重新回到气泡上方。 */
+.custom-bubble .bubble-wrap.msg-out>.msg-float{left:auto;right:0;transform:none}
+.custom-bubble .bubble-wrap.msg-in>.msg-float{left:0;right:auto;transform:none}
 .msg-float{
   display:none;position:absolute;left:50%;bottom:calc(100% + 6px);z-index:5;
   transform:translateX(-50%);
@@ -382,6 +402,11 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
 .poke-body svg{opacity:.7;flex:none;display:block;align-self:center}
 .poke-body>span{line-height:1;display:inline-flex;align-items:center}
 .msg.poke.ignored .poke-body{border-style:dashed;color:var(--muted)}
+/* 拍一拍是独立的系统提示，整行居中；即使自定义气泡给 wrap 设了左右对齐，也只作用于聊天气泡 */
+.chat-canvas .msg.poke{width:100%;max-width:100%;align-items:center;justify-content:center}
+.chat-canvas .msg.poke>.bubble-wrap.poke-wrap{display:flex;flex-direction:column;align-items:center;justify-content:center;width:100%;max-width:100%;margin:0 auto}
+.chat-canvas .msg.poke .poke-body{margin:0 auto}
+.custom-bubble .bubble-wrap.poke-wrap{align-items:center}
 .poke-options{display:flex;flex-direction:column;gap:7px;padding:4px 0 8px}
 .poke-option{width:100%;text-align:left;padding:10px 12px;border-radius:10px;background:var(--surface-2);color:var(--text);font-size:13px;border:1px solid transparent}
 .poke-option:active{border-color:var(--accent)}
@@ -394,6 +419,7 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
 .spell-add{display:flex;gap:8px;align-items:center;margin-top:10px}
 .spell-add .text-input{flex:1;min-width:0}
 .spell-add .btn{flex:none;width:78px;white-space:nowrap;padding:0 8px}
+.spell-add .mini-btn{flex:none;height:34px;white-space:nowrap}
 .spell-group{margin-bottom:16px}
 .spell-group-title{font-size:11px;color:var(--muted);letter-spacing:.08em;margin-bottom:8px;padding-bottom:6px;border-bottom:1px solid var(--line)}
 .spell-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:7px}
@@ -419,6 +445,9 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
   pointer-events:none;
 }
 .typing[hidden]{display:none}
+/* v149：深色模式下“正在输入”文字用纯白，避免沿用 --muted 时偏灰看不清 */
+:root[data-theme="dark"] .typing,
+:root[data-theme="dark"] .typing .typing-text{color:#fff}
 .typing .avatar{width:22px;height:22px;font-size:9px;flex:none;border-radius:50%;overflow:hidden;display:grid;place-items:center;border:1px solid var(--line)}
 .typing .avatar img{width:100%;height:100%;object-fit:cover;border-radius:50%}
 .dots{display:flex;gap:3px;align-items:center}
