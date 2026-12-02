@@ -7,9 +7,6 @@ const $ = (s,r=document)=>r.querySelector(s);
 const $$ = (s,r=document)=>Array.prototype.slice.call(r.querySelectorAll(s));
 const clone = o=>JSON.parse(JSON.stringify(o));
 const uid = ()=>Math.random().toString(36).slice(2,10)+Date.now().toString(36).slice(-4);
-/* Web Push 简单方案：部署 web-push 服务端后，把下面两项替换成真实地址与 VAPID 公钥 */
-const PUSH_API='https://your-push-server.example.com';
-const PUSH_PUBLIC_KEY='REPLACE_WITH_VAPID_PUBLIC_KEY';
 const esc = s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 /* 导入的备份属于外部输入：颜色、图片地址与背景只允许明确的安全格式，避免 CSS/属性注入。 */
 const HEX_COLOR=/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
@@ -30,6 +27,65 @@ function safeMediaSrc(v){
 function safeBackgroundCSS(v){
   const s=safeImageSrc(v);
   return s?s.replace(/["\\\r\n]/g,''):'';
+}
+/* ==================================================================
+   气泡样式引擎 —— 所有气泡代码的唯一入口
+   1. 用户粘贴的代码原样保存在输入框与 state.config.bubbleCSS，绝不改写。
+   2. compileBubbleCSS 只在注入 <style> 时工作：整段 HTML 抽取 <style> 文本；
+      递归处理 @media / @supports；给每条规则统一加作用域前缀，让代码只作用于聊天区。
+   3. 只跳过作用于整页的规则（body / html / 通配 / 页面容器），它们的声明原样留给用户，
+      但在聊天区没有对应节点，放行会改掉站点背景与整体布局。
+      :root 变量改为挂在作用域根节点上，气泡里用 var() 依然有效。
+   4. 气泡选择器与声明逐字保留（含 max-width:80%、渐变、阴影等），不重写、不裁剪。
+   5. 真实聊天 scope=.chat-canvas，实时预览 scope=#bubble-preview；
+      两处共用本函数、共用同一套消息 DOM 与 .custom-bubble 布局类，所见即所得。
+   ================================================================== */
+const BUBBLE_PAGE_SELECTOR=/^(?:html\b|body\b|\*|#app\b|\.screen\b|\.chat-screen\b|\.chat-scroll\b|\.chat-canvas\b|\.chat-card\b|\.chat-messages\b|\.msg-row\b)/i;
+function extractBubbleStyle(raw){
+  const src=String(raw==null?'':raw).slice(0,20000);
+  if(!/<\s*(?:!doctype|html|head|style|body)\b/i.test(src))return src;
+  const blocks=[],re=/<\s*style\b[^>]*>([\s\S]*?)<\s*\/\s*style\s*>/gi;let m;
+  while((m=re.exec(src)))blocks.push(m[1]);
+  return blocks.join('\n');
+}
+function compileBubbleCSS(raw,scope){
+  const root=String(scope||'.chat-canvas').trim();
+  const splitRules=css=>{
+    const rules=[];let i=0,n=css.length;
+    while(i<n){
+      const open=css.indexOf('{',i);
+      if(open<0)break;
+      const pre=css.slice(i,open).trim();
+      let depth=1,j=open+1;
+      for(;j<n&&depth;j++){
+        if(css[j]==='{')depth++;
+        else if(css[j]==='}')depth--;
+      }
+      rules.push({pre:pre,body:css.slice(open+1,j-1)});i=j;
+    }
+    return rules;
+  };
+  const compile=css=>{
+    let out='';
+    for(const r of splitRules(css)){
+      /* 只清掉选择器里的注释，声明块（含注释）保持原样，用户代码观感不变 */
+      const pre=r.pre.replace(/\/\*[\s\S]*?\*\//g,'').trim();
+      if(!pre||/^@(?:import|charset|namespace|page)\b/i.test(pre))continue;
+      /* 条件规则递归处理；关键帧与字体声明保持原样（本身不影响页面布局） */
+      if(/^@(?:media|supports|layer)\b/i.test(pre)){
+        const inner=compile(r.body);if(inner)out+=pre+'{'+inner+'}';continue;
+      }
+      if(/^@(?:keyframes|font-face)\b/i.test(pre)){out+=pre+'{'+r.body+'}';continue;}
+      if(pre.charAt(0)==='@')continue;
+      const sels=pre.split(',').map(s=>s.trim()).filter(Boolean).map(s=>{
+        if(/^:root\b/i.test(s))return root;                 /* 变量挂到作用域根，气泡内可用 */
+        return BUBBLE_PAGE_SELECTOR.test(s)?null:root+' '+s;/* 整页规则不注入；气泡规则只加前缀 */
+      }).filter(Boolean);
+      if(sels.length)out+=sels.join(',')+'{'+r.body+'}';
+    }
+    return out;
+  };
+  return compile(extractBubbleStyle(raw)).slice(0,30000);
 }
 const fmtTime = ts=>{const d=new Date(ts);return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');};
 const stamp = ()=>{const d=new Date();return d.getFullYear()+String(d.getMonth()+1).padStart(2,'0')+String(d.getDate()).padStart(2,'0')+'-'+String(d.getHours()).padStart(2,'0')+String(d.getMinutes()).padStart(2,'0');};
@@ -304,10 +360,11 @@ function makeDefaults(){
     v:3,
     groups:[{name:'默认',blocked:false},{name:STICKER_GROUP,blocked:false},{name:EMOJI_GROUP,blocked:false},{name:POKE_GROUP,blocked:false}],
     defaultGroupRemoved:false,  /* 用户在分组管理中主动删除「默认」分组后记住，后续不再自动补回 */
+    defaultCardsCleared:true,  /* v134：默认字卡已清空；老存档首次加载时清掉内置默认字卡，之后不再动用户自己的卡 */
     ownGroups:{},  /* v115：专属字卡的内部子分组，按联系人 convId 独立存储，与公用分组完全隔离 */
     inspOwnMigrated:false,  /* v123：老存档一次性迁移标记，用于给已存在的额外联系人补上专属灵感拾取分类 */
-    cards:DEFAULT_WORDS.map((t,i)=>({id:uid(),text:t,image:null,group:'默认',createdAt:now-i,blocked:false}))
-      .concat(EMOJI_TEXTS.map((t,i)=>({id:uid(),text:t,image:null,group:EMOJI_GROUP,createdAt:now-100-i,blocked:false})))
+    /* v134：默认分组里不再放任何内置字卡；emoji 与拍一拍仍为固定内容 */
+    cards:EMOJI_TEXTS.map((t,i)=>({id:uid(),text:t,image:null,group:EMOJI_GROUP,createdAt:now-100-i,blocked:false}))
       .concat(POKE_TEXTS.map((t,i)=>({id:uid(),text:t,image:null,group:POKE_GROUP,createdAt:now-200-i,blocked:false}))),
     messages:[],
     inspiration:[],
@@ -331,7 +388,7 @@ function makeDefaults(){
       quoteReply:false,quoteRate:0,
       joinSentences:false,
       spellEnabled:false,spellCount:'2-3',
-      notify:false,pushEnabled:false,
+      notify:false,
       keepAlive:false,
       autoHangup:false,
       soundEnabled:true,notifySoundEnabled:true,
@@ -379,6 +436,13 @@ function normalize(s){
   /* v109：字卡 owner=联系人 convId（专属字卡），空表示公用字卡库。专属字卡由用户主动导入，
      不参与默认补卡；normalize 会剔除已删除联系人的专属卡与专属分组。 */
   out.cards=Array.isArray(s.cards)?s.cards.filter(c=>c&&(c.text||c.image)).map(c=>({id:c.id||uid(),text:String(c.text||'表情包'),image:safeImageSrc(c.image),group:String(c.group||'默认'),createdAt:Number(c.createdAt)||Date.now(),blocked:!!c.blocked,owner:typeof c.owner==='string'&&c.owner?c.owner:null,cat:typeof c.cat==='string'&&c.cat?c.cat:null,subgroup:typeof c.subgroup==='string'&&c.subgroup?c.subgroup:'默认'})).filter(c=>c.text||c.image):clone(d.cards);
+  /* v134：老存档一次性清掉内置默认字卡；只按内置文案名单清理，用户自己加的卡不动 */
+  out.defaultCardsCleared=s.defaultCardsCleared===true||!Array.isArray(s.cards);
+  if(!out.defaultCardsCleared){
+    const builtinWords=new Set(DEFAULT_WORDS);
+    out.cards=out.cards.filter(c=>!(c.group==='默认'&&!c.owner&&builtinWords.has(String(c.text||'').trim())));
+    out.defaultCardsCleared=true;
+  }
   const legacyEmoji=new Set(LEGACY_EMOJI_TEXTS);
   out.cards=out.cards.filter(c=>c.group!==EMOJI_GROUP||!legacyEmoji.has(c.text));
   out.inspiration=Array.isArray(s.inspiration)?s.inspiration.filter(c=>c&&c.text&&String(c.text).trim()).map(c=>({id:c.id||uid(),text:String(c.text),createdAt:Number(c.createdAt)||Date.now(),owner:typeof c.owner==='string'&&c.owner?c.owner:null})):[];
@@ -404,17 +468,17 @@ function normalize(s){
   /* v102/v7：补入指定的 4 个自带词；放在所有旧迁移最后，避免「我在/不在」被 v3 二字词删除名单清掉。 */
   if(spellVer<7)SPELL_LIB_ADD_V7.forEach(w=>{if(out.spellWords.indexOf(w)<0)out.spellWords.push(w);});
   out.spellLibVersion=SPELL_LIB_VERSION;
-  /* v95：用户主动删除「默认」分组后不再自动补回该分组及其默认词卡。
+  /* v95：用户主动删除「默认」分组后不再自动补回该分组。
      三个特殊分组（表情包/emoji/拍一拍）为固定模块，仍按原逻辑始终保留。
-     若保存的数据里已存在「默认」分组，说明用户之后又主动重建了它，恢复正常补回机制。 */
+     若保存的数据里已存在「默认」分组，说明用户之后又主动重建了它。
+     v134：默认字卡不再自动补回，默认分组本身保留。 */
   out.defaultGroupRemoved=!!s.defaultGroupRemoved;
   if(out.defaultGroupRemoved&&Array.isArray(s.groups)&&s.groups.some(g=>g&&g.name==='默认'))out.defaultGroupRemoved=false;
   out.groups=Array.isArray(s.groups)&&s.groups.length?s.groups.filter(g=>g&&g.name).map(g=>({name:String(g.name).slice(0,40),blocked:!!g.blocked})):clone(d.groups);
   if(out.defaultGroupRemoved)out.groups=out.groups.filter(g=>g.name!=='默认');
   [STICKER_GROUP,EMOJI_GROUP,POKE_GROUP].forEach(name=>{if(!out.groups.some(g=>g.name===name))out.groups.push({name:name,blocked:false});});
-  [['默认',DEFAULT_WORDS],[EMOJI_GROUP,EMOJI_TEXTS],[POKE_GROUP,POKE_TEXTS]].forEach(pair=>{
+  [[EMOJI_GROUP,EMOJI_TEXTS],[POKE_GROUP,POKE_TEXTS]].forEach(pair=>{
     const g=pair[0];
-    if(g==='默认'&&out.defaultGroupRemoved)return;
     const has=new Set(out.cards.filter(c=>c.group===g).map(c=>c.text));
     pair[1].forEach((t,i)=>{if(!has.has(t))out.cards.push({id:uid(),text:t,image:null,group:g,createdAt:Date.now()-200-i,blocked:false});});
   });
@@ -425,7 +489,7 @@ function normalize(s){
   delete out.config.soundRandom;
   delete out.config.soundList;
   /* 布尔开关统一收敛，避免导入的字符串/对象让界面状态与权限判断出现歧义 */
-  ['notify','pushEnabled','soundEnabled','notifySoundEnabled','showName','showAvatar','showTimestamp','showRead','quoteReply','joinSentences','ignoreEnabled','groupChat'].forEach(k=>{out.config[k]=!!out.config[k];});
+  ['notify','soundEnabled','notifySoundEnabled','showName','showAvatar','showTimestamp','showRead','quoteReply','joinSentences','ignoreEnabled','groupChat'].forEach(k=>{out.config[k]=!!out.config[k];});
   out.config.selfName=String(out.config.selfName==null?'我':out.config.selfName).slice(0,24)||'我';
   out.config.otherName=String(out.config.otherName==null?'对方':out.config.otherName).slice(0,24)||'对方';
   out.config.typingText=String(out.config.typingText==null?'正在输入':out.config.typingText).slice(0,20)||'正在输入';
@@ -456,7 +520,7 @@ function normalize(s){
   delete out.config.fontBubble;
   delete out.config.extraCSS;
   delete out.config.accent;
-  out.config.bubbleCSS=typeof out.config.bubbleCSS==='string'?out.config.bubbleCSS.slice(0,20000):'';
+  out.config.bubbleCSS=String(out.config.bubbleCSS==null?'':out.config.bubbleCSS).slice(0,20000);
   if(s.config&&typeof s.config.delaySec==='number'&&!('delayMax' in s.config)){
     out.config.delayMin=0;out.config.delayMinUnit='s';out.config.delayMax=Number(s.config.delaySec)||0;out.config.delayMaxUnit='s';
   }
@@ -466,8 +530,8 @@ function normalize(s){
   out.config.quizDelayMin=Number(out.config.quizDelayMin)||0;out.config.quizDelayMax=Number(out.config.quizDelayMax)||0;
   if(['s','m'].indexOf(out.config.quizDelayMinUnit)<0)out.config.quizDelayMinUnit='s';
   if(['s','m'].indexOf(out.config.quizDelayMaxUnit)<0)out.config.quizDelayMaxUnit='s';
-  if(!out.config.quoteReply)out.config.quoteRate=0;
-  else if([20,40,60,80,100].indexOf(Number(out.config.quoteRate))<0)out.config.quoteRate=20;
+  /* v138：概率独立于开关保存；关闭引用回复不影响已选概率，只让其在开启时生效 */
+  if([20,40,60,80,100].indexOf(Number(out.config.quoteRate))<0)out.config.quoteRate=20;
   const legacy=normalizeMessages(s.messages);
   if(Array.isArray(s.conversations)&&s.conversations.length){
     out.conversations=s.conversations.map(normalizeConversation);
@@ -597,7 +661,7 @@ function normalize(s){
 }
 
 /* ---------------------------------------------------------- local storage */
-let db=null,state=makeDefaults(),saveTimer=null;
+let db=null,state=makeDefaults(),saveTimer=null,hadSavedState=false;
 function reqP(r){return new Promise((res,rej)=>{r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error);});}
 function openDB(){
   return new Promise(res=>{
@@ -613,6 +677,7 @@ function openDB(){
 }
 async function loadState(){
   db=await openDB();
+  hadSavedState=false;
   let idbRaw=null,lsRaw=null;
   if(db){try{idbRaw=await reqP(db.transaction('kv','readonly').objectStore('kv').get('state'));}catch(e){}}
   try{lsRaw=localStorage.getItem('duihua.v1');}catch(e){}
@@ -623,14 +688,29 @@ async function loadState(){
   if(lsRaw)candidates.push({raw:lsRaw,at:savedAt(lsRaw)});
   candidates.sort((a,b)=>b.at-a.at);
   for(const item of candidates){
-    try{return normalize(JSON.parse(item.raw));}catch(e){}
+    try{
+      const parsed=JSON.parse(item.raw);
+      if(parsed&&typeof parsed==='object')hadSavedState=true;
+      return normalize(parsed);
+    }catch(e){}
   }
   return makeDefaults();
+}
+/* v135：用户新建的公用分组与其字卡都随存档保存，刷新后按原分组恢复。
+   默认字卡保持为空；表情包、emoji、拍一拍和联系人专属分组照常保存。 */
+function persistableState(){
+  return clone(state);
 }
 function flushSave(){
   clearTimeout(saveTimer);
   let json;
-  try{state.savedAt=Date.now();json=JSON.stringify(state);}catch(e){return;}
+  try{
+    const snapshot=persistableState();
+    snapshot.savedAt=Date.now();
+    json=JSON.stringify(snapshot);
+    /* 运行时状态也同步时间戳，避免下次 flush 前被判定为旧数据 */
+    state.savedAt=snapshot.savedAt;
+  }catch(e){return;}
   /* 双写兜底：IndexedDB 为主，localStorage 同步镜像；任一失败不影响另一处，避免单点写入失败导致数据丢失 */
   try{
     if(db){const tx=db.transaction('kv','readwrite');tx.objectStore('kv').put(json,'state');tx.onerror=()=>{};tx.onabort=()=>{};}
@@ -760,7 +840,8 @@ function alertBox(title,text,onOk){
   ui.pendingConfirm=typeof onOk==='function'?onOk:null;
   showModal('<div class="modal-card small"><h3>'+esc(title)+'</h3><p>'+esc(text)+'</p><div class="modal-actions"><button class="btn primary" data-act="'+(ui.pendingConfirm?'confirm-yes':'modal-close')+'">知道了</button></div></div>');
 }
-/* v124：进入界面公告。点「我已知晓」后当前页面不再弹出；完全刷新或新开网页才会重新出现。 */
+/* v136：进入界面公告。每个浏览器/桌面安装容器里点过「我已知晓」后不再弹出；
+   刷新、新开网页、iOS/安卓添加到桌面后的独立存储都各自只弹一次。 */
 const ANNOUNCEMENT_TEXT=[
   '感谢大家对我制作的网站有非常大的期待',
   '本意是想和我哥一起做一个专属的网站作为沟通渠道',
@@ -785,20 +866,58 @@ const ANNOUNCEMENT_TEXT=[
   '关于我的网站请勿随意二传',
   '再次感谢大家的支持'
 ].join('\n');
+/* v136：门禁完成标记。localStorage 与 IndexedDB 双写；iOS/安卓添加到桌面后若使用独立存储，
+   会在该容器内重新记一次，不会跟着网页版重复弹出，也不会在刷新/新开标签页时再次出现。 */
+const GATE_STORAGE_KEY='duihua.gate.v1';
+const gateDone={password:false,announcement:false};
+function gateLocal(){
+  try{
+    const o=JSON.parse(localStorage.getItem(GATE_STORAGE_KEY)||'{}');
+    return {password:o&&o.password===true,announcement:o&&o.announcement===true};
+  }catch(e){return {password:false,announcement:false};}
+}
+function persistGateDone(){
+  const v={password:!!gateDone.password,announcement:!!gateDone.announcement};
+  try{localStorage.setItem(GATE_STORAGE_KEY,JSON.stringify(v));}catch(e){}
+  try{
+    if(db){const tx=db.transaction('kv','readwrite');tx.objectStore('kv').put(v,'gate');tx.onerror=()=>{};tx.onabort=()=>{};}
+  }catch(e){}
+}
+function hasUsageTraces(s){
+  if(!s)return false;
+  if((s.messages||[]).length||(s.conversations||[]).some(c=>(c.messages||[]).length))return true;
+  if((s.inspiration||[]).length||(s.letters||[]).length)return true;
+  if(Object.keys(s.diary||{}).some(k=>(((s.diary[k]||{}).entries)||[]).length))return true;
+  if((s.cards||[]).some(c=>!c.owner&&!isSpecialGroup(c.group)&&!isContactGroup(c.group)&&c.group!=='默认'))return true;
+  if((s.groups||[]).some(g=>g&&g.name!=='默认'&&!isSpecialGroup(g.name)&&!isContactGroup(g.name)))return true;
+  return false;
+}
+async function loadGateDone(){
+  const local=gateLocal();
+  let idb=null;
+  if(db){try{idb=await reqP(db.transaction('kv','readonly').objectStore('kv').get('gate'));}catch(e){}}
+  gateDone.password=local.password||!!(idb&&idb.password===true);
+  gateDone.announcement=local.announcement||!!(idb&&idb.announcement===true);
+  /* 老用户已有实际使用痕迹但还没有门禁标记：不再补弹，直接记为已完成 */
+  if(!local.password&&!local.announcement&&!idb&&hadSavedState&&hasUsageTraces(state)){
+    gateDone.password=true;gateDone.announcement=true;
+  }
+  if(gateDone.password||gateDone.announcement)persistGateDone();
+}
 let announcementShown=false;
 function showAnnouncement(){
   /* 密码未通过时不弹公告；解锁成功后由 submitSitePassword 主动调用 */
   if(!passwordUnlocked())return;
-  if(announcementShown)return;
+  if(announcementShown||gateDone.announcement)return;
   announcementShown=true;
   showModal('<div class="modal-card"><h3>公告</h3><p>'+esc(ANNOUNCEMENT_TEXT).replace(/\r?\n/g,'<br>')+'</p><div class="modal-actions"><button class="btn primary" data-act="announcement-ack">我已知晓</button></div></div>');
   const ov=$('#modal-root .overlay');if(ov)ov.removeAttribute('data-act');
 }
-/* v126：网站密码界面。当前页面验证一次后不再弹出；完全刷新或新开网页才会重新出现。
+/* v136：网站密码界面。浏览器/桌面安装容器内验证一次后不再弹出；刷新、新开网页也不会再出现。
    弹层层级高于开屏动画，未通过时遮罩不可点、公告也不会弹出。 */
 const SITE_PASSWORD='261129';
 let siteUnlocked=false;
-function passwordUnlocked(){return siteUnlocked;}
+function passwordUnlocked(){return siteUnlocked||gateDone.password;}
 function showPasswordGate(){
   if(passwordUnlocked())return;
   const root=$('#modal-root');if(root)root.style.zIndex='999';
@@ -819,6 +938,7 @@ function submitSitePassword(box){
   const err=box&&$('[data-role=site-password-error]',box);
   if(inp&&inp.value.trim()===SITE_PASSWORD){
     siteUnlocked=true;
+    gateDone.password=true;persistGateDone();
     const root=$('#modal-root');if(root)root.style.zIndex='';
     closeModal();
     showAnnouncement();
@@ -1038,7 +1158,10 @@ function applyAppearance(){
   ['--accent','--fs','--font-base','--font-bubble'].forEach(k=>root.removeProperty(k));
   let st=$('#custom-style');
   if(!st){st=document.createElement('style');st.id='custom-style';document.head.appendChild(st);}
-  st.textContent=c.bubbleCSS||'';
+  /* 气泡代码只编译到聊天区；预览使用同一编译函数，仅作用域不同 */
+  st.textContent=compileBubbleCSS(c.bubbleCSS,'.chat-canvas');
+  /* 有自定义代码时给消息节点确定宽度的布局上下文，max-width:80% 才不会收缩成竖排 */
+  document.documentElement.classList.toggle('custom-bubble',!!String(c.bubbleCSS||'').trim());
   /* 背景图挂在滚动容器上：滚动消息时背景不跟着移动；暗色模式把半透明黑层作为背景第一层，只压暗背景不影响消息 */
   const bg=$('#chat-scroll');
   if(bg){
@@ -1166,7 +1289,7 @@ function voiceWaveHTML(){
   return '<span class="voice-wave">'+s+'</span>';
 }
 function voiceBubbleHTML(m){
-  return '<div class="bubble voice-bubble'+(ui.voicePlayingId===m.id?' playing':'')+'" data-act="voice-play" data-msg-id="'+esc(m.id)+'" role="button" aria-label="播放语音">'+
+  return '<div class="bubble msg-bubble voice-bubble'+(ui.voicePlayingId===m.id?' playing':'')+'" data-act="voice-play" data-msg-id="'+esc(m.id)+'" role="button" aria-label="播放语音">'+
     voiceWaveHTML()+'<span class="voice-dur">'+fmtDur(m.duration)+'</span></div>';
 }
 function recordingHTML(){
@@ -1606,7 +1729,7 @@ function ensureNotifyPermission(){return requestNotificationPermission();}
 function registerSW(){
   if(!('serviceWorker' in navigator))return Promise.resolve(null);
   if(swReg)return Promise.resolve(swReg);
-  return navigator.serviceWorker.register('./sw.js?v=126',{scope:'./'})
+  return navigator.serviceWorker.register('./sw.js?v=138',{scope:'./'})
     .then(reg=>{swReg=reg;syncSWConfig();syncPeriodic();return reg;})
     .catch(()=>null);
 }
@@ -1751,68 +1874,6 @@ function notifyPermissionRow(){
   return '<div class="row"><span>通知权限</span><span class="push-actions"><span class="rate-off">'+esc(label)+'</span>'+
     '<button class="mini-btn" data-act="notify-permission">'+btn+'</button></span></div>'+
     '<div class="join-hint">'+esc(notifyHelpText())+'</div>';
-}
-/* ------------------------------------------------------------ Web Push */
-/* 简单方案：服务端只推送「你有新消息，打开查看」，真实回复在点开后由本机 reconcileBackground() 生成 */
-function pushConfigured(){return PUSH_API.indexOf('your-push-server')<0&&PUSH_PUBLIC_KEY.indexOf('REPLACE')<0;}
-function pushReady(){
-  if(!('serviceWorker' in navigator)||!('PushManager' in window)||!('Notification' in window)){
-    toast(isIOSDevice()&&!isStandaloneApp()?'iOS 请先在 Safari「分享」→「添加到主屏幕」，再从主屏幕打开':'当前环境不支持消息推送');
-    return false;
-  }
-  if(!pushConfigured()){toast('请先在 app.js 顶部配置 PUSH_API 与 PUSH_PUBLIC_KEY');return false;}
-  return true;
-}
-function pushUid(){
-  let id=null;try{id=localStorage.getItem('duihua.pushUid');}catch(e){}
-  if(!id){id=uid();try{localStorage.setItem('duihua.pushUid',id);}catch(e){}}
-  return id;
-}
-function urlBase64ToUint8Array(base64String){
-  const padding='A'.repeat((4-base64String.length%4)%4);
-  const base64=(base64String+padding).replace(/-/g,'+').replace(/_/g,'/');
-  const raw=atob(base64);
-  const out=new Uint8Array(raw.length);
-  for(let i=0;i<raw.length;i++)out[i]=raw.charCodeAt(i);
-  return out;
-}
-function pushPost(path,body){
-  return fetch(PUSH_API+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.assign({uid:pushUid()},body||{}))})
-    .then(r=>r.json().catch(()=>({ok:r.ok})));
-}
-async function enablePush(){
-  if(!pushReady())return;
-  try{
-    const ok=await requestNotifyPermissionFlow();
-    if(!ok)return;
-    const reg=await navigator.serviceWorker.ready;
-    const sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:urlBase64ToUint8Array(PUSH_PUBLIC_KEY)});
-    const r=await pushPost('/subscribe',{subscription:sub,intervalMin:Number(state.config.proactiveMin)||0});
-    if(r&&r.ok===false)throw new Error(r.error||'subscribe failed');
-    state.config.pushEnabled=true;saveState();renderCurrent();toast('消息推送已开启');
-  }catch(e){toast('开启推送失败：'+(e&&e.message||e));}
-}
-async function disablePush(){
-  if(!pushReady())return;
-  try{
-    const reg=await navigator.serviceWorker.ready;
-    const sub=await reg.pushManager.getSubscription();
-    if(sub)await sub.unsubscribe();
-    await pushPost('/unsubscribe',{});
-    state.config.pushEnabled=false;saveState();renderCurrent();toast('消息推送已关闭');
-  }catch(e){toast('关闭推送失败：'+(e&&e.message||e));}
-}
-async function testPush(){
-  if(!pushReady())return;
-  if(!state.config.pushEnabled){toast('请先开启消息推送');return;}
-  try{
-    const r=await pushPost('/test',{});
-    toast(r&&r.ok===true?'测试推送已发送':'测试推送失败');
-  }catch(e){toast('测试推送失败：'+(e&&e.message||e));}
-}
-function syncPushConfig(){
-  if(!state.config.pushEnabled||!pushConfigured())return;
-  pushPost('/config',{intervalMin:Number(state.config.proactiveMin)||0,notify:!!state.config.notify}).catch(()=>{});
 }
 /* --------------------------------------------------------------- calling */
 /* 通话仅作界面装饰：不申请麦克风/摄像头权限、不采集任何环境信息 */
@@ -2130,7 +2191,6 @@ function finishReply(force,convId){
 function fireProactive(){
   state.config.lastProactiveAt=Date.now();
   saveState();syncSWConfig();
-  if(state.config.pushEnabled&&pushConfigured())pushPost('/ack',{}).catch(()=>{});
   triggerReply(true);
 }
 /* ------------------------------------------------------------ 后台保活（前端持续调度）
@@ -2691,7 +2751,9 @@ function bubbleWrapHTML(inner,m,skipReactions){
   const reactions=reactionList(m);
   /* 有引用时反应已移到引用块上方（正常流），气泡内不再重复渲染；仍保留 has-reactions 以维持长按工具条的避让位置 */
   const html=(reactions.length&&!skipReactions)?'<div class="msg-reactions">'+reactionsHTML(m)+'</div>':'';
-  return '<div class="bubble-wrap'+(reactions.length?' has-reactions':'')+'">'+html+inner+msgFloatHTML(m.id)+'</div>';
+  /* 同时挂上 msg-in / msg-out 类名，让 .msg-in .msg-bubble / .msg-out .msg-bubble 直接命中 */
+  const side=m&&m.role==='user'?'msg-out':'msg-in';
+  return '<div class="bubble-wrap '+side+(reactions.length?' has-reactions':'')+'">'+html+inner+msgFloatHTML(m.id)+'</div>';
 }
 function messageHTML(m){
   const c=state.config,conv=activeConv(),mine=m.role==='user';
@@ -2743,7 +2805,7 @@ function messageHTML(m){
       (c.showName?'<div class="msg-name">'+esc(name)+'</div>':'')+
       quoteReactions+
       (m.quote?'<div class="quote" data-act="quote-locate" role="button" tabindex="0" title="点击定位原文">'+ic('quote',12)+quoteBody+'<span class="quote-jump">'+ic('at',12)+'</span></div>':'')+
-      bubbleWrapHTML(m.image?'<div class="'+(m.type==='photo'?'photo-bubble':'sticker-bubble')+'"><img src="'+esc(m.image)+'" alt="'+(m.type==='photo'?'图片':'表情包')+'"></div>':m.audio?voiceBubbleHTML(m):'<div class="bubble">'+esc(m.text).replace(/\n/g,'<br>')+'</div>',m,!!quoteReactions)+
+      bubbleWrapHTML(m.image?'<div class="'+(m.type==='photo'?'photo-bubble':'sticker-bubble')+' msg-bubble"><img src="'+esc(m.image)+'" alt="'+(m.type==='photo'?'图片':'表情包')+'"></div>':m.audio?voiceBubbleHTML(m):'<div class="bubble msg-bubble">'+esc(m.text).replace(/\n/g,'<br>')+'</div>',m,!!quoteReactions)+
       '<div class="meta">'+readStatusHTML(m,c)+'<span class="ts">'+fmtTime(m.ts)+'</span></div>'+
     '</div></div>';
 }
@@ -2765,10 +2827,10 @@ function composerFooterHTML(){
       '<button class="speak-btn" data-act="speak" aria-label="对方说话">'+ic('chat',20)+'</button>'+
     '</footer>');
 }
-function chatStreamHTML(list,quoteHTML,typingBar){
+function chatStreamHTML(list,quoteHTML){
   return '<div class="chat-scroll" id="chat-scroll"><div class="chat-canvas" id="chat-bg">'+
       (list||'<div class="empty-chat">'+ic('chat',56)+'<p>等待对话</p></div>')+
-    '</div></div>'+quoteHTML+typingBar;
+    '</div></div>'+quoteHTML;
 }
 /* v106：时间分割线——相邻消息间隔 ≥30 分钟时在渲染层插入一行时间标签，
    不改动消息数组、计数、引用、导出与通知 */
@@ -2818,7 +2880,7 @@ function renderChat(keepScroll){
   const quizChip=showLocate?'<button class="quiz-locate" data-act="quiz-locate">'+ic('at',15)+'<span>问卷已回复</span></button>':'';
   const topExtra=reactionChip+'<button class="icon-btn" data-act="chat-menu">'+ic('more',20)+'</button>';
   const topHTML=topbar(title,topExtra,null,quizChip);
-  /* 正在输入提示恢复为输入栏上方的独立一行，透明底、无边框/阴影、不拦截触摸 */
+  /* v127：正在输入提示改为透明浮层，挂在输入栏上方、脱离文档流，不占高度、不拦截触摸 */
   const typingBar='<div class="typing" id="typing-bar" '+(ui.typing?'':'hidden')+'>'+
       avatarHTML(typingAvatar,typingName,typingColor,22)+
       '<span class="typing-text">'+esc(ui.typingText||'正在输入')+'</span>'+
@@ -2829,7 +2891,7 @@ function renderChat(keepScroll){
   const quoteHTML=(ui.quoteTarget&&ui.quoteTarget.convId===(conv&&conv.id)?
       '<div class="quote-compose">'+ic('quote',14)+quoteComposeBody+
         '<button class="icon-btn" data-act="quote-cancel" aria-label="取消引用">'+ic('close',16)+'</button></div>':'');
-  const stream=chatStreamHTML(list,quoteHTML,typingBar);
+  const stream=chatStreamHTML(list,quoteHTML);
   const host=$('#screen-chat');
   const normalComposer=!(ui.call&&!ui.call.mini)&&!ui.recording;
   const keepDraft=!!oldDraft&&normalComposer;
@@ -2853,6 +2915,14 @@ function renderChat(keepScroll){
   }else{
     host.innerHTML=topHTML+stream+composerFooterHTML()+plusPanelHTML();
     const d=$('#draft');if(d){d.value=ui.draft||'';autoGrow(d);}
+  }
+  /* v127：提示作为输入栏的绝对定位子元素，浮在聊天区上方且透明；有引用条时自动上移避让 */
+  const typeHost=$('#screen-chat .composer');
+  if(typeHost&&!typeHost.querySelector('#typing-bar'))typeHost.insertAdjacentHTML('afterbegin',typingBar);
+  const typeBar=$('#typing-bar');
+  if(typeBar){
+    const quoteEl=$('#screen-chat .quote-compose');
+    typeBar.style.bottom=quoteEl?('calc(100% + '+(quoteEl.offsetHeight+12)+'px)'):'calc(100% + 4px)';
   }
   const pp=$('#plus-panel');if(pp)pp.hidden=!ui.plusOpen;
   const curComposer=$('#screen-chat .composer');
@@ -3100,6 +3170,7 @@ function groupManagerHTML(){
   return '<div class="modal-card"><h3>分组管理</h3>'+
     '<div class="group-manage">'+rows+'</div>'+
     '<div class="field"><label>新建分组</label><div class="gm-new"><input class="text-input" data-role="new-group" placeholder="输入分组名称"><button class="mini-btn primary" data-act="group-add">'+ic('plus',14)+'新建</button></div></div>'+
+    '<div class="join-hint">自己新建的分组和其中的字卡都会保存，刷新后仍在原分组中。</div>'+
     '<div class="modal-actions"><button class="btn primary" data-act="modal-close">完成</button></div></div>';
 }
 function toggleRow(label,path){
@@ -3117,7 +3188,7 @@ function sliderRow(label,path,min,max,step,unit,dim,lockedAct){
   return '<div class="'+cls+'"'+attr+'><div class="slider-head"><span>'+label+'</span><span class="slider-val" data-val-for="'+path+'">'+v+unit+'</span></div><input type="range" data-bind="'+path+'" data-unit="'+unit+'" min="'+min+'" max="'+max+'" step="'+step+'" value="'+v+'"'+dis+'></div>';
 }
 function quoteRateRow(){
-  if(!state.config.quoteReply)return '<div class="row rate-row dim locked" data-act="quote-rate-locked"><span>引用回复概率</span><span class="rate-off">0%</span></div>';
+  /* v138：概率选择始终可见；引用回复关闭时只是不生效，不再隐藏按钮或清空已选概率 */
   const rates=[20,40,60,80,100];
   const btns=rates.map(r=>'<button class="rate-btn'+(Number(state.config.quoteRate)===r?' active':'')+'" data-act="quote-rate" data-val="'+r+'">'+r+'%</button>').join('');
   return '<div class="row rate-row"><span>引用回复概率</span><span class="rate-toggle">'+btns+'</span></div>';
@@ -3140,36 +3211,32 @@ function readModeRow(){
   const btns=modes.map(x=>'<button class="rate-btn '+(state.config.readMode===x[0]?'active':'')+'" data-act="read-mode" data-val="'+x[0]+'">'+x[1]+'</button>').join('');
   return '<div class="row rate-row"><span>已读样式</span><span class="rate-toggle">'+btns+'</span></div>';
 }
-/* 气泡样式实时预览：在影子 DOM 内渲染，避免草稿 CSS 影响真实聊天 */
+/* 气泡样式实时预览：直接用真实聊天的消息节点与站点样式表渲染，草稿 CSS 经同一编译函数
+   注入到 #bubble-preview 作用域内，因此预览效果与应用后的聊天效果一致，且不会影响真实聊天。 */
 function renderBubblePreview(){
   const host=$('#bubble-preview');if(!host)return;
-  const css=String(ui.cssDraft!=null?ui.cssDraft:(state.config.bubbleCSS||'')).slice(0,20000);
-  let root=host.shadowRoot;
-  if(!root){
-    try{root=host.attachShadow({mode:'open'});}catch(e){return;}
-  }
-  const base=':host{display:block}'+
-    '.pv{display:flex;flex-direction:column;gap:10px;padding:12px}'+
-    '.message{display:flex;gap:8px;align-items:flex-start;max-width:100%}'+
-    '.message.mine{flex-direction:row-reverse}'+
-    '.bubble{max-width:78%;padding:10px 14px;border-radius:15px;line-height:1.6;word-wrap:break-word;overflow-wrap:break-word;background:var(--bubble-theirs,#fff);color:var(--text,#1b1b1b);border:1px solid var(--line,#e4e4e0)}'+
-    '.message.mine .bubble{background:var(--bubble-mine,#e9e9e6)}'+
-    '.ft-time{font-size:11px;color:var(--muted,#8c8c88);margin-top:3px}'+
-    '.pv-label{font-size:11px;color:var(--muted,#8c8c88);margin:0 4px 2px}';
-  /* 用户 CSS 只作为 style 文本节点写入，绝不再拼进 innerHTML，避免 </style> 注入 */
-  root.textContent='';
-  const baseStyle=document.createElement('style');baseStyle.textContent=base;root.appendChild(baseStyle);
-  const userStyle=document.createElement('style');userStyle.textContent=css;root.appendChild(userStyle);
-  const wrap=document.createElement('div');wrap.className='pv';
-  const make=function(mine,text,time){
-    const row=document.createElement('div');row.className='message'+(mine?' mine':'');
-    const bubble=document.createElement('div');bubble.className='bubble';bubble.textContent=text;
-    const ts=document.createElement('div');ts.className='ft-time';ts.textContent=time;
-    row.appendChild(bubble);row.appendChild(ts);return row;
-  };
-  wrap.appendChild(make(false,'这是对方的消息气泡，用来预览样式效果','12:00'));
-  wrap.appendChild(make(true,'这是我的消息气泡，点击应用后会在聊天中生效','12:01'));
-  root.appendChild(wrap);
+  const draft=ui.cssDraft!=null?ui.cssDraft:(state.config.bubbleCSS||'');
+  const previewRow=(mine,text,time,who)=>
+    '<div class="msg message '+(mine?'mine':'theirs')+'">'+
+      '<span class="avatar mono">'+esc(who)+'</span>'+
+      '<div class="msg-body">'+
+        '<div class="bubble-wrap '+(mine?'msg-out':'msg-in')+'">'+
+          '<div class="bubble msg-bubble">'+esc(text)+'</div>'+
+        '</div>'+
+        '<div class="meta"><span class="ts">'+esc(time)+'</span></div>'+
+      '</div>'+
+    '</div>';
+  host.className='preview-stage'+(String(draft).trim()?' custom-bubble':'');
+  /* 预览背景跟随真实聊天（含用户上传的背景图），半透明玻璃气泡才有同样的观感 */
+  const chatScroll=$('#chat-scroll');
+  host.style.backgroundImage=chatScroll?(chatScroll.style.backgroundImage||''):'';
+  host.innerHTML='<div class="pv-chat">'+
+    previewRow(false,'这是对方的消息气泡，用来预览样式效果','12:00','对')+
+    previewRow(true,'这是我的消息气泡，点击应用后会在聊天中生效','12:01','我')+
+  '</div>';
+  let st=$('#bubble-preview-style');
+  if(!st){st=document.createElement('style');st.id='bubble-preview-style';document.head.appendChild(st);}
+  st.textContent=compileBubbleCSS(draft,'#bubble-preview');
 }
 function renderSettings(){
   const c=state.config;
@@ -3199,12 +3266,6 @@ function renderSettings(){
       toggleRow('系统通知','config.notify')+
       notifyPermissionRow()+
       testToggleRow('测试系统通知','notify-test')+
-      '<div class="row"><span>消息推送</span><span class="push-actions">'+
-        '<button class="mini-btn'+(state.config.pushEnabled?' primary':'')+'" data-act="push-enable">开启</button>'+
-        '<button class="mini-btn" data-act="push-disable">关闭</button>'+
-        '<button class="mini-btn" data-act="push-test">测试</button>'+
-      '</span></div>'+
-      '<div class="join-hint">简单方案：服务端只发通用提醒，点开后由本机生成回复。iOS 需 16.4+ 且已添加到主屏；需先部署 web-push 服务端并在 app.js 顶部填好地址与公钥</div>'+
       toggleRow('后台保活','config.keepAlive')+
       '<div class="join-hint">默认关闭，需手动开启。开启后持续在前端调度：切到后台也不停止，定时器被系统节流会自动补发；支持屏幕常亮的设备会更难被系统休眠。关闭可减少耗电</div>'+
       testToggleRow('测试后台保活','keepalive-test')+
@@ -3229,9 +3290,9 @@ function renderSettings(){
       '<div class="panel" style="margin-top:10px"><div class="row"><span>聊天背景</span><span class="bg-actions"><button class="mini-btn" data-act="bg-upload">'+ic('image',14)+'上传</button><button class="mini-btn" data-act="bg-clear">清除</button></span></div></div>'+
       '<div class="panel" style="margin-top:10px">'+
         '<div class="row"><span>气泡样式</span><span class="bg-actions"><button class="mini-btn" data-act="bubble-css-clear">清空</button></span></div>'+
-        '<div class="field"><textarea class="text-area bubble-css" id="bubble-css-input" data-role="bubble-css" rows="8" spellcheck="false" placeholder="在此粘贴自定义气泡 CSS，例如：&#10;.message .bubble { ... }">'+esc(ui.cssDraft!=null?ui.cssDraft:(c.bubbleCSS||''))+'</textarea></div>'+
+        '<div class="field"><textarea class="text-area bubble-css" id="bubble-css-input" data-role="bubble-css" rows="8" spellcheck="false" placeholder="在此粘贴自定义气泡 CSS 或整段 HTML，例如：&#10;.message .bubble { ... }">'+esc(ui.cssDraft!=null?ui.cssDraft:(c.bubbleCSS||''))+'</textarea></div>'+
         '<div class="css-action-row">'+
-          '<div class="css-action-hint">支持 .message .bubble / .message.mine .bubble / .message:not(.mine) .bubble 等选择器；点击「应用」后才会替换气泡</div>'+
+          '<div class="css-action-hint">可直接粘贴 CSS 或整段 HTML（自动提取 style，代码原样保存）；支持 .msg-bubble / .msg-in .msg-bubble / .msg-out .msg-bubble / .message .bubble 等写法；只作用于聊天区，不改变站点背景；点击「应用」后才会替换气泡</div>'+
           '<button class="mini-btn primary" data-act="bubble-css-apply">应用</button>'+
         '</div>'+
         '<div class="preview-wrap"><div class="preview-title">实时预览</div><div class="preview-stage" id="bubble-preview"></div></div>'+
@@ -3761,9 +3822,6 @@ const ACTIONS={
   'notify-test':()=>{testNotification();},
   'notify-permission':()=>{requestNotifyPermissionFlow();},
   'notify-permission-request':()=>{requestNotifyPermissionFlow();},
-  'push-enable':()=>{enablePush();},
-  'push-disable':()=>{disablePush();},
-  'push-test':()=>{testPush();},
   'keepalive-test':()=>{runKeepAliveExample();},
   'back':()=>{
     if(ui.screen==='letters'&&ui.letterView!=='list'){ui.letterView='list';ui.letterActiveId=null;ui.letterQuoteExpanded=false;renderLetters();return;}
@@ -3901,7 +3959,7 @@ const ACTIONS={
   },
   'nav':t=>go(t.dataset.screen),
   'modal-close':()=>closeModal(),
-  'announcement-ack':()=>closeModal(),
+  'announcement-ack':()=>{gateDone.announcement=true;persistGateDone();announcementShown=true;closeModal();},
   'site-password-submit':t=>submitSitePassword(t&&t.closest?t.closest('.modal-card'):null),
   'confirm-yes':()=>{const f=ui.pendingConfirm;ui.pendingConfirm=null;closeModal();if(f)f();},
   'quote-rate':t=>{state.config.quoteRate=Number(t.dataset.val)||100;saveState();renderCurrent();},
@@ -4426,8 +4484,10 @@ const ACTIONS={
   }),
   'bg-clear':()=>{state.config.background=null;saveState();applyAppearance();renderCurrent();},
   'bubble-css-apply':()=>{
-    const ta=$('#bubble-css-input');const css=String(ta?ta.value:(ui.cssDraft||'')).slice(0,20000);
-    ui.cssDraft=css;state.config.bubbleCSS=css;saveState();applyAppearance();
+    const ta=$('#bubble-css-input');const raw=String(ta?ta.value:(ui.cssDraft||''));
+    /* 代码原样保存、原样留在输入框；编译只发生在注入样式表时，且不回写输入框 */
+    ui.cssDraft=raw;state.config.bubbleCSS=raw;saveState();applyAppearance();
+    renderBubblePreview();
     toast('气泡样式已应用');
   },
   'bubble-css-clear':()=>{
@@ -4435,7 +4495,7 @@ const ACTIONS={
     const ta=$('#bubble-css-input');if(ta)ta.value='';
     renderBubblePreview();toast('气泡样式已恢复默认');
   },
-  'export-all':()=>download('F·Y-全量备份-'+stamp()+'.json',JSON.stringify({app:'duihua',v:1,exportedAt:new Date().toISOString(),state:state},null,2),'application/json;charset=utf-8'),
+  'export-all':()=>download('F·Y-全量备份-'+stamp()+'.json',JSON.stringify({app:'duihua',v:1,exportedAt:new Date().toISOString(),state:persistableState()},null,2),'application/json;charset=utf-8'),
   'export-chat':()=>download('F·Y-聊天记录-'+stamp()+'.json',JSON.stringify(buildChatBackup(),null,2),'application/json;charset=utf-8'),
   'import-all':()=>pickFile('.json,application/json',f=>f.text().then(txt=>{
     const data=parseBackupText(txt,'duihua');
@@ -4494,7 +4554,6 @@ function onConfigChange(path,val){
     syncSWConfig();
     if(val)syncPeriodic();else unregisterPeriodic();
   }
-  if(['config.proactiveMin','config.notify','config.keepAlive'].indexOf(path)>=0)syncPushConfig();
   if(path==='config.notify'||path==='config.keepAlive')renderCurrent();
   if(path==='config.autoHangup'){
     if(val&&ui.call&&ui.call.status==='connected')scheduleCallAutoHangup();
@@ -4596,7 +4655,7 @@ function onChange(e){
     let v=t.value;
     if(t.type==='checkbox')v=t.checked;
     else if(t.type==='range'||t.type==='number')v=Number(v);
-    if(t.dataset.bind==='config.quoteReply')state.config.quoteRate=v?20:0;
+    if(t.dataset.bind==='config.quoteReply'&&v&&[20,40,60,80,100].indexOf(Number(state.config.quoteRate))<0)state.config.quoteRate=20;
     if(t.dataset.bind==='config.proactiveMin'){v=Math.max(0,Number(v)||0);t.value=v;}
     setPath(state,t.dataset.bind,v);saveState();onConfigChange(t.dataset.bind,v);
     return;
@@ -4798,6 +4857,7 @@ async function init(){
   const rebuild=!!(themeFlag||document.documentElement.classList.contains('restore-mode')||
     (nav&&typeof nav.sysDark==='boolean'&&nav.sysDark!==systemPrefersDark()));
   state=await loadState();
+  await loadGateDone();
   /* v108：首次安装（无存档，makeDefaults 未经 normalize）在安卓独立应用里同样要锁定手动主题 */
   if(state.config.theme==='auto'&&androidStandalone()){state.config.theme=systemPrefersDark()?'dark':'light';flushSave();}
   const restoredConv=rebuild&&convById(nav.convId)?nav.convId:null;

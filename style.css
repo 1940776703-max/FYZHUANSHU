@@ -208,6 +208,11 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
 .letter-intro{padding:20px 4px 8px;text-align:center}
 .letter-intro-title{font-size:13px;letter-spacing:.34em;color:var(--text)}
 .letter-intro p{margin:8px 0 0;font-size:11px;line-height:1.8;color:var(--muted)}
+/* v109：信件按联系人分组 + 写信收件人选择 */
+.letter-group{margin-top:16px}
+.letter-group-title{font-size:11px;color:var(--muted);letter-spacing:.05em;padding:0 4px 2px}
+.letter-to-row{padding:2px 4px 6px}
+.letter-to-row .chip{flex:none}
 .letter-list{display:flex;flex-direction:column;gap:9px;margin-top:14px}
 .letter-item{position:relative;display:flex;flex-direction:column;gap:6px;width:100%;text-align:left;padding:14px 15px;border:1px solid var(--line);border-radius:14px;background:var(--surface)}
 .letter-item:active{background:var(--surface-2)}
@@ -330,6 +335,13 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
 .read.tick.done{color:var(--text)}
 .read.tick svg{width:12px;height:12px;stroke-width:1.8}
 .bubble-wrap{position:relative;display:inline-block;max-width:100%;vertical-align:bottom}
+/* 自定义气泡布局上下文：真实聊天（html.custom-bubble）与实时预览（#bubble-preview.custom-bubble）
+   共用同一组规则。给气泡父级一个确定宽度，用户代码里的 max-width:80% 才不会收缩成竖排；
+   左右对齐仍由 msg-in / msg-out 决定，用户代码无需任何改写。 */
+.custom-bubble .msg-body{width:calc(100% - 37px);max-width:calc(100% - 37px)}
+.custom-bubble .bubble-wrap{display:flex;width:100%;max-width:100%}
+.custom-bubble .msg-out .bubble-wrap{justify-content:flex-end}
+.custom-bubble .msg-in .bubble-wrap{justify-content:flex-start}
 .msg-float{
   display:none;position:absolute;left:50%;bottom:calc(100% + 6px);z-index:5;
   transform:translateX(-50%);
@@ -397,12 +409,12 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
   font-size:10px;color:var(--muted);
 }
 .chip-btn svg{width:13px;height:13px}
-/* 正在输入提示：输入栏上方独立一行，透明底、无边框/阴影、不拦截触摸；头像/文字/圆点动画保留 */
+/* v127：正在输入提示——透明浮层，绝对定位在输入栏上方，脱离文档流不占高度、不拦截触摸 */
 .typing{
-  flex:none;display:flex;align-items:center;gap:8px;
-  margin:0 12px 4px;padding:0;
-  border-radius:0;background:transparent;border:0;
-  box-shadow:none;
+  position:absolute;left:12px;right:12px;bottom:calc(100% + 4px);z-index:6;
+  display:flex;align-items:center;gap:8px;margin:0;padding:0;
+  border-radius:0;background:transparent !important;border:0 !important;
+  box-shadow:none !important;outline:none;
   font-size:11px;color:var(--muted);letter-spacing:.04em;
   pointer-events:none;
 }
@@ -423,6 +435,7 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
 .quote-compose .icon-btn{width:24px;height:24px;flex:none}
 .quote-compose .icon-btn svg{width:14px;height:14px}
 .composer{
+  position:relative;
   display:flex;align-items:center;gap:9px;padding:10px 12px;
   border-top:1px solid var(--line);background:var(--bg);
 }
@@ -479,6 +492,8 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
 .sticker-picker{display:grid;grid-template-columns:repeat(4,1fr);gap:9px;padding:6px 0 10px}
 .sticker-option{aspect-ratio:1;border-radius:12px;background:var(--surface-2);border:1px solid var(--line);display:grid;place-items:center;overflow:hidden}
 .sticker-option img{width:100%;height:100%;object-fit:contain}
+.sticker-option.own{position:relative;border-color:var(--accent)}
+.sticker-option.own::after{content:'专';position:absolute;top:3px;right:4px;font-size:9px;line-height:1;color:var(--accent);font-weight:700}
 .sticker-preview{min-height:0;margin-top:8px;display:flex;flex-wrap:wrap;gap:6px}
 .sticker-preview img{width:64px;height:64px;object-fit:contain;border-radius:10px;border:1px solid var(--line);background:var(--surface-2)}
 .card-thumb{width:28px;height:28px;object-fit:contain;border-radius:6px;margin-right:8px;vertical-align:middle;background:var(--surface-2)}
@@ -530,6 +545,8 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
 .chip-row::-webkit-scrollbar{display:none}
 /* 拍一拍文案模块：提示「对方」占位符会在使用时替换为系统或用户角色名 */
 .poke-hint{font-size:11px;line-height:1.6;color:var(--muted)}
+/* v110：独立专属字卡库的归属提示 */
+.own-hint{padding:1px 2px 0;line-height:1.55}
 .chip{
   white-space:nowrap;padding:6px 13px;border-radius:16px;border:1px solid var(--line);
   background:var(--surface);font-size:11px;color:var(--muted);
@@ -681,7 +698,10 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
 .css-action-row .mini-btn{flex:none;height:auto;min-width:60px;padding:0 16px;border-radius:9px}
 .preview-wrap{padding:12px 14px 14px;border-top:1px solid var(--line)}
 .preview-title{font-size:10px;letter-spacing:.12em;color:var(--muted);margin-bottom:8px}
-.preview-stage{display:block;min-height:96px;background:var(--surface-2);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.preview-stage{display:block;min-height:96px;background-color:var(--bg);background-size:cover;background-position:center;background-repeat:no-repeat;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+/* 预览区复用真实聊天节点，只补一层内边距；其余样式全部来自站点样式表 + 同一份气泡编译结果 */
+.preview-stage .pv-chat{display:flex;flex-direction:column;gap:12px;padding:14px;min-height:96px}
+.preview-stage .msg{animation:none}
 .seg{display:flex;background:var(--surface-2);border-radius:12px;padding:3px;gap:3px}
 .seg-item{flex:1;padding:8px 0;border-radius:9px;font-size:12px;color:var(--muted)}
 .seg-item.active{background:var(--surface);color:var(--text);box-shadow:0 1px 4px rgba(0,0,0,.08)}
@@ -723,6 +743,8 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
 .contact-manage-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
 .contact-manage-row .icon-btn{width:30px;height:30px}
 .contact-manage-row .icon-btn svg{width:16px;height:16px}
+/* v109：联系人行的专属字卡入口，紧凑显示避免挤压名字 */
+.contact-manage-row .mini-btn{flex:none;padding:5px 8px;font-size:11px;gap:4px;display:inline-flex;align-items:center}
 .contact-editor{display:flex;flex-direction:column;gap:14px;margin-top:4px}
 .contact-editor .profile-avatar{width:58px;height:58px;font-size:20px}
 .contact-editor .profile-edit-fields .field{padding-bottom:8px}
@@ -739,6 +761,8 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
 .gm-new{display:flex;gap:8px;align-items:center}
 .gm-new .text-input{flex:1}
 .gm-new .mini-btn{flex:none}
+.push-actions{display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+.push-actions .mini-btn{padding:5px 9px;height:30px}
 .mini-btn.primary{background:var(--text);color:var(--bg);border-color:var(--text)}
 .storage-panel{padding:18px 16px;background:var(--surface);border:1px solid var(--line);border-radius:16px}
 .storage-head,.storage-foot{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
