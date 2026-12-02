@@ -447,6 +447,7 @@ function makeDefaults(){
     groups:[{name:'默认',blocked:false},{name:STICKER_GROUP,blocked:false},{name:EMOJI_GROUP,blocked:false},{name:POKE_GROUP,blocked:false}],
     defaultGroupRemoved:false,  /* 用户在分组管理中主动删除「默认」分组后记住，后续不再自动补回 */
     defaultCardsCleared:true,  /* v134：默认字卡已清空；老存档首次加载时清掉内置默认字卡，之后不再动用户自己的卡 */
+    deletedBuiltinCards:[],  /* v158：用户主动删除的内置 emoji/拍一拍文案（按文字记录），normalize 不再补回 */
     ownGroups:{},  /* v115：专属字卡的内部子分组，按联系人 convId 独立存储，与公用分组完全隔离 */
     inspOwnMigrated:false,  /* v123：老存档一次性迁移标记，用于给已存在的额外联系人补上专属灵感拾取分类 */
     /* v134：默认分组里不再放任何内置字卡；emoji 与拍一拍仍为固定内容 */
@@ -537,6 +538,9 @@ function normalize(s){
   }
   const legacyEmoji=new Set(LEGACY_EMOJI_TEXTS);
   out.cards=out.cards.filter(c=>c.group!==EMOJI_GROUP||!legacyEmoji.has(c.text));
+  /* v158：用户主动删除的内置条目记入墓碑，刷新后不再补回（只认内置名单内的文字，用户自建同名卡不受影响） */
+  out.deletedBuiltinCards=Array.isArray(s.deletedBuiltinCards)?
+    Array.from(new Set(s.deletedBuiltinCards.filter(x=>typeof x==='string'&&x).map(x=>String(x)))):[];
   out.inspiration=Array.isArray(s.inspiration)?s.inspiration.filter(c=>c&&c.text&&String(c.text).trim()).map(c=>({id:c.id||uid(),text:String(c.text),createdAt:Number(c.createdAt)||Date.now(),owner:typeof c.owner==='string'&&c.owner?c.owner:null})):[];
   /* 拼字词库：用户可编辑、数量不限；去重去空白、允许清空（运行时 spellText 用默认词库兜底）。
      一次性迁移：旧数据（无 spellLibVersion 标记）删掉 v24 默认词、补入新默认词，之后打标记，词库交由用户编辑。 */
@@ -569,10 +573,14 @@ function normalize(s){
   out.groups=Array.isArray(s.groups)&&s.groups.length?s.groups.filter(g=>g&&g.name).map(g=>({name:String(g.name).slice(0,40),blocked:!!g.blocked})):clone(d.groups);
   if(out.defaultGroupRemoved)out.groups=out.groups.filter(g=>g.name!=='默认');
   [STICKER_GROUP,EMOJI_GROUP,POKE_GROUP].forEach(name=>{if(!out.groups.some(g=>g.name===name))out.groups.push({name:name,blocked:false});});
+  const deletedBuiltin=new Set(out.deletedBuiltinCards);
   [[EMOJI_GROUP,EMOJI_TEXTS],[POKE_GROUP,POKE_TEXTS]].forEach(pair=>{
     const g=pair[0];
     const has=new Set(out.cards.filter(c=>c.group===g).map(c=>c.text));
-    pair[1].forEach((t,i)=>{if(!has.has(t))out.cards.push({id:uid(),text:t,image:null,group:g,createdAt:Date.now()-200-i,blocked:false});});
+    pair[1].forEach((t,i)=>{
+      /* v158：用户删过的内置条目跳过补回；用户之后自行加回同名卡则 has 命中，照常保留 */
+      if(!has.has(t)&&!deletedBuiltin.has(t))out.cards.push({id:uid(),text:t,image:null,group:g,createdAt:Date.now()-200-i,blocked:false});
+    });
   });
   out.cards.forEach(c=>{if(c.group===STICKER_GROUP&&!c.image&&EMOJI_TEXTS.indexOf(c.text)>=0)c.group=EMOJI_GROUP;});
   /* 公用图片卡统一归入表情包模块，避免混进文字池或落在不可见分组 */
@@ -766,6 +774,20 @@ function normalize(s){
   /* 信件归属联系人 */
   out.letters.forEach(l=>{l.toConvId=validConv(l.toConvId)?l.toConvId:primary;});
   return out;
+}
+/* v158：用户删除字卡时，若删除的是内置 emoji/拍一拍文案，记入墓碑，刷新后不再补回。
+   只认「特殊分组 + 内置名单原文」的条目；用户自建同名卡与自定义分组一律不记，避免误伤。 */
+function markDeletedBuiltinCards(cards){
+  if(!Array.isArray(cards))return;
+  if(!Array.isArray(state.deletedBuiltinCards))state.deletedBuiltinCards=[];
+  let changed=false;
+  cards.forEach(c=>{
+    if(!c)return;
+    const builtin=c.group===EMOJI_GROUP?EMOJI_TEXTS.indexOf(c.text)>=0:c.group===POKE_GROUP&&POKE_TEXTS.indexOf(c.text)>=0;
+    if(!builtin||state.deletedBuiltinCards.indexOf(c.text)>=0)return;
+    state.deletedBuiltinCards.push(c.text);changed=true;
+  });
+  return changed;
 }
 
 /* ---------------------------------------------------------- local storage */
@@ -2424,14 +2446,16 @@ function startKeepAlive(){
 function stopKeepAlive(){
   clearInterval(ui.keepAliveTimer);ui.keepAliveTimer=null;
   releaseWakeLock();
-  clearTimeout(ui.proTimer);ui.proTimer=null;ui.nextProactiveAt=0;
+  /* v157：不再清除主动发送定时器——周期发送独立于后台保活。
+     整体清理由 clearRuntimeTimers() 负责（重置/导入/切换会话时）。 */
   ui.keepAliveExampleAt=0;ui.keepAliveExampleDue=0;
 }
 function scheduleProactive(){
   clearTimeout(ui.proTimer);ui.proTimer=null;
   const min=Number(state.config.proactiveMin)||0;
-  /* 保活总闸：关闭时前端不做任何主动调度 */
-  if(!state.config.keepAlive||min<=0){ui.nextProactiveAt=0;return;}
+  /* v157：主动发送周期独立生效——只要设了周期就按周期发送，不再依赖「后台保活」。
+     后台保活只负责切后台/关页后的存活增强（Wake Lock + 周期同步兜底）。 */
+  if(min<=0){ui.nextProactiveAt=0;return;}
   const base=Number(state.config.lastProactiveAt)||Date.now();
   const wait=Math.max(1000,base+min*60000-Date.now());
   ui.nextProactiveAt=Date.now()+wait;
@@ -2472,10 +2496,11 @@ function reconcileBackground(){
     }
   });
   updateTyping();
-  /* 保活开关是前端持续调度的总闸：开启时常驻心跳，关闭时彻底停止并释放 Wake Lock */
+  /* v157：主动发送只由周期决定，页面一打开就按周期调度，与后台保活开关解耦。
+     后台保活仅增强切后台/关页后的存活（心跳自愈 + Wake Lock + 周期同步兜底）。 */
   if(state.config.keepAlive)startKeepAlive();else stopKeepAlive();
   const min=Number(state.config.proactiveMin)||0;
-  if(state.config.keepAlive&&min>0){
+  if(min>0){
     if(now>=(Number(state.config.lastProactiveAt)||0)+min*60000){
       clearTimeout(ui.proTimer);ui.nextProactiveAt=0;fireProactive();
     }
@@ -3481,6 +3506,7 @@ function renderSettings(){
     '</div></div>'+
     '<div class="section"><h2 class="section-title">主 动</h2><div class="panel">'+
       '<div class="row delay-range-row"><span>主动发送周期</span><span class="delay-ctrl"><input type="number" min="0" class="delay-num" data-bind="config.proactiveMin" value="'+(Number(state.config.proactiveMin)||0)+'"><span class="unit-static">分钟</span></span></div>'+
+      '<div class="join-hint">设置为大于 0 的分钟后即按周期主动发送，无需开启后台保活；填 0 表示关闭。后台保活只增强切后台/关页后的存活能力</div>'+
     '</div></div>'+
     '<div class="section"><h2 class="section-title">通 知 与 音 效</h2><div class="panel">'+
       toggleRow('系统通知','config.notify')+
@@ -4570,7 +4596,7 @@ const ACTIONS={
   },
   'card-edit':t=>{const c=state.cards.find(x=>x.id===t.dataset.id);if(c)openCardEditor(c.text,c.id);},
   'card-block':t=>{const c=state.cards.find(x=>x.id===t.dataset.id);if(c){c.blocked=!c.blocked;saveState();renderCardList();}},
-  'card-del':t=>{state.cards=state.cards.filter(c=>c.id!==t.dataset.id);ui.selected.delete(t.dataset.id);saveState();renderCardList();toast('已删除');},
+  'card-del':t=>{const target=state.cards.find(c=>c.id===t.dataset.id);markDeletedBuiltinCards(target?[target]:[]);state.cards=state.cards.filter(c=>c.id!==t.dataset.id);ui.selected.delete(t.dataset.id);saveState();renderCardList();toast('已删除');},
   'card-move':t=>openMoveModal([t.dataset.id]),
   'move-save':t=>{
     if(isOwnScreen()){closeModal();toast('专属字卡无需移动');return;}
@@ -4579,7 +4605,7 @@ const ACTIONS={
     const n=ui.moveTargets.length;ui.moveTargets=[];ui.selected.clear();
     saveState();closeModal();renderCurrent();toast('已移动 '+n+' 张');
   },
-  'card-bulk-del':()=>confirmBox('删除字卡','选中的字卡将被删除，确定继续？',()=>{const n=ui.selected.size;state.cards=state.cards.filter(c=>!ui.selected.has(c.id));ui.selected.clear();saveState();renderCurrent();toast('已删除 '+n+' 张');}),
+  'card-bulk-del':()=>confirmBox('删除字卡','选中的字卡将被删除，确定继续？',()=>{const n=ui.selected.size;markDeletedBuiltinCards(state.cards.filter(c=>ui.selected.has(c.id)));state.cards=state.cards.filter(c=>!ui.selected.has(c.id));ui.selected.clear();saveState();renderCurrent();toast('已删除 '+n+' 张');}),
   'card-bulk-move':()=>{if(isOwnScreen()){toast('专属字卡无需移动');return;}if(ui.selected.size)openMoveModal(Array.from(ui.selected));},
   'card-bulk-block':()=>{
     const n=ui.selected.size;state.cards.forEach(c=>{if(ui.selected.has(c.id))c.blocked=true;});
