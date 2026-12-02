@@ -720,7 +720,21 @@ function flushSave(){
 function saveState(){clearTimeout(saveTimer);saveTimer=setTimeout(flushSave,100);}
 
 /* ----------------------------------------------------------- small pieces */
-const ui={screen:'conversations',convId:null,draft:'',draftConv:null,draftComposing:false,typing:false,typingConv:null,typingText:'正在输入',peek:new Set(),locatedId:null,selected:new Set(),filter:TEXT_MODULE,cardGroup:'全部',query:'',moveTargets:[],pendingConfirm:null,replyTimer:null,pendingReplyAt:0,pendingReplyForce:false,proTimer:null,nextProactiveAt:0,keepAliveTimer:null,wakeLock:null,wakeLockGen:0,toastTimer:null,recording:null,voiceAudio:null,voicePlayingId:null,profileTarget:null,contactDraft:null,editingContactId:null,chatFrom:null,longPressAt:0,lastPokeTap:0,cardImages:[],cssDraft:null,quizDraft:null,quizTimers:{},reactionTimers:{},quoteTarget:null,call:null,callTimer:null,callIncomingTimer:null,callConnectTimer:null,callAutoHangTimer:null,callMissTimer:null,callMiniDrag:null,plusOpen:false,calYear:0,calMonth:0,calDay:null,diaryEmoji:null,diaryStatus:null,diaryText:'',diaryTimer:null,diaryNextAt:0,letterDraft:null,letterTo:null,letterView:'list',letterActiveId:null,letterTimers:{},letterQuoteExpanded:false,keepAliveExampleAt:0,keepAliveExampleDue:0,ownConvId:null,ownFilter:TEXT_MODULE,ownGroup:'默认',inspFilter:'global'};
+const ui={screen:'conversations',convId:null,draft:'',draftConv:null,draftComposing:false,typing:false,typingConv:null,typingText:'正在输入',peek:new Set(),locatedId:null,selected:new Set(),filter:TEXT_MODULE,cardGroup:'全部',query:'',moveTargets:[],pendingConfirm:null,replyTimer:null,pendingReplyAt:0,pendingReplyForce:false,proTimer:null,nextProactiveAt:0,keepAliveTimer:null,wakeLock:null,wakeLockGen:0,toastTimer:null,recording:null,voiceAudio:null,voicePlayingId:null,profileTarget:null,contactDraft:null,editingContactId:null,chatFrom:null,longPressAt:0,lastPokeTap:0,cardImages:[],cssDraft:null,quizDraft:null,quizTimers:{},reactionTimers:{},quoteTarget:null,call:null,callTimer:null,callIncomingTimer:null,callConnectTimer:null,callAutoHangTimer:null,callMissTimer:null,callMiniDrag:null,plusOpen:false,calYear:0,calMonth:0,calDay:null,diaryEmoji:null,diaryStatus:null,diaryText:'',diaryTimer:null,diaryNextAt:0,letterDraft:null,letterTo:null,letterView:'list',letterActiveId:null,letterTimers:{},letterQuoteExpanded:false,keepAliveExampleAt:0,keepAliveExampleDue:0,ownConvId:null,ownFilter:TEXT_MODULE,ownGroup:'默认',inspFilter:'global',inputCache:{}};
+/* v139：iOS 上中文输入法组合期间点击按钮会让输入框先失焦并把未上屏文本清空，
+   导致 group-add 等从 DOM 读到空值而判定「请输入名称」。这里在 input / compositionend
+   阶段把弹窗输入框的值实时缓存，按钮读取时以缓存兜底，避免 iOS 上添加分组失败。 */
+function cacheInputValue(t){
+  const role=t&&t.dataset&&t.dataset.role;
+  if(!role)return;
+  if(/^(new-group|new-own-group|rename-group|rename-own-group)$/.test(role))ui.inputCache[role]=t.value;
+}
+function readInputValue(role,fallback){
+  const el=$('[data-role='+role+']');
+  const v=(el&&el.value)||ui.inputCache[role]||fallback||'';
+  ui.inputCache[role]='';
+  return v;
+}
 /* 通话：纯装饰，无任何采集能力；来电/接通时刻与挂断时刻纯随机，接通/拒接固定各 50%，无开关、无人为干预 */
 const CALL_REJECT_REASONS=[
   '对方正在忙，暂时无法接听',
@@ -1729,7 +1743,7 @@ function ensureNotifyPermission(){return requestNotificationPermission();}
 function registerSW(){
   if(!('serviceWorker' in navigator))return Promise.resolve(null);
   if(swReg)return Promise.resolve(swReg);
-  return navigator.serviceWorker.register('./sw.js?v=138',{scope:'./'})
+  return navigator.serviceWorker.register('./sw.js?v=139',{scope:'./'})
     .then(reg=>{swReg=reg;syncSWConfig();syncPeriodic();return reg;})
     .catch(()=>null);
 }
@@ -4336,12 +4350,12 @@ const ACTIONS={
   'owncard-group-manage':()=>{if(!ownConv()){toast('请先进入某位联系人的专属字卡');return;}showModal(ownGroupManagerHTML());},
   'own-group-add':()=>{
     const c=ownConv();if(!c)return;
-    const box=$('.modal-card'),input=$('[data-role=new-own-group]',box),v=input?input.value.trim().slice(0,40):'';
+    const v=readInputValue('new-own-group').trim().slice(0,40);
     if(!v){toast('请输入名称');return;}
     if(v===OWN_DEFAULT_GROUP){toast('「默认」为内置分组');return;}
     if(ownGroupsOf(c.id).some(g=>g.name===v)){toast('分组已存在');return;}
     ownGroupsOf(c.id).push({name:v,blocked:false});
-    saveState();renderCurrent();showModal(ownGroupManagerHTML());toast('分组已创建');
+    saveState();flushSave();renderCurrent();showModal(ownGroupManagerHTML());toast('分组已创建');
   },
   'own-group-rename':t=>{
     const c=ownConv();if(!c)return;
@@ -4353,7 +4367,7 @@ const ACTIONS={
   },
   'own-group-rename-save':t=>{
     const c=ownConv();if(!c)return;
-    const old=t.dataset.old,input=$('[data-role=rename-own-group]'),v=input?input.value.trim().slice(0,40):'';
+    const old=t.dataset.old,v=readInputValue('rename-own-group').trim().slice(0,40);
     if(!v){toast('请输入名称');return;}
     if(v===old){showModal(ownGroupManagerHTML());return;}
     if(v===OWN_DEFAULT_GROUP||ownGroupsOf(c.id).some(g=>g.name===v)){toast('分组已存在或为内置分组');return;}
@@ -4432,14 +4446,14 @@ const ACTIONS={
     alertBox('导入 JSON 字卡',(isOwnScreen()?'当前在专属字卡库，导入内容会全部归入当前联系人，不采用文件自带分组。':'')+'仅识别字卡、拍一拍文案与 emoji：customReplies 中属于 customReplyGroups 的字卡按文件自带组名分组、其余进默认分组，customPokes 进拍一拍文案、customEmojis 进 emoji；状态、签名、自我介绍及其他文案均不导入；同时兼容本应用导出的字卡 JSON。',()=>pickFile('.json,application/json',doImportCardsJSON));
   },
   'group-add':()=>{
-    const box=$('.modal-card'),input=$('[data-role=new-group]',box),v=input?input.value.trim().slice(0,40):'';
+    const v=readInputValue('new-group').trim().slice(0,40);
     if(!v){toast('请输入名称');return;}
     if(isSpecialGroup(v)){toast('该名称为系统保留分组');return;}
     if(isContactGroup(v)){toast('名称不能以「'+CONTACT_GROUP_PREFIX+'」开头');return;}
     if(state.groups.some(g=>g.name===v)){toast('分组已存在');return;}
     state.groups.push({name:v,blocked:false});
     if(v==='默认')state.defaultGroupRemoved=false;  /* 用户主动重建默认分组，恢复正常补回机制 */
-    saveState();renderCurrent();
+    saveState();flushSave();renderCurrent();  /* v139：立即写盘，避免 iOS 切后台丢分组 */
     showModal(groupManagerHTML());toast('分组已创建');
   },
   'group-rename':t=>{
@@ -4450,7 +4464,7 @@ const ACTIONS={
       '<div class="modal-actions"><button class="btn ghost" data-act="card-group-manage">取消</button><button class="btn primary" data-act="group-rename-save" data-old="'+esc(old)+'">保存</button></div></div>');
   },
   'group-rename-save':t=>{
-    const old=t.dataset.old,input=$('[data-role=rename-group]'),v=input?input.value.trim().slice(0,40):'';
+    const old=t.dataset.old,v=readInputValue('rename-group').trim().slice(0,40);
     if(!v){toast('请输入名称');return;}
     if(isSpecialGroup(v)){toast('该名称为系统保留分组');return;}
     if(isContactGroup(v)){toast('名称不能以「'+CONTACT_GROUP_PREFIX+'」开头');return;}
@@ -4665,6 +4679,7 @@ function onChange(e){
 }
 function onInput(e){
   const t=e.target;
+  cacheInputValue(t);
   if(t.matches('[data-bind][type=range]')){
     const b=$('[data-val-for="'+t.dataset.bind+'"]');if(b)b.textContent=t.value+(t.dataset.unit||'');
   }
@@ -4794,8 +4809,15 @@ function bindEvents(){
     if(e.target&&e.target.id==='draft')ui.draftComposing=true;
   },true);
   document.addEventListener('compositionend',e=>{
+    cacheInputValue(e.target);
     if(!e.target||e.target.id!=='draft')return;
     ui.draftComposing=false;ui.draft=e.target.value;ui.draftConv=ui.convId;autoGrow(e.target);
+  },true);
+  /* iOS 触摸按钮时 focusout 先于 click，且输入法组合未上屏的文本会被清空。
+     在 pointerdown 捕获阶段先把当前聚焦输入框的值缓存下来，供按钮读取时兜底。 */
+  document.addEventListener('pointerdown',e=>{
+    const t=e.target;
+    if(t&&t.dataset&&t.dataset.act)cacheInputValue(document.activeElement);
   },true);
   /* 输入框失焦且焦点未转移到另一个输入控件时，补做被推迟的整页重渲染 */
   document.addEventListener('focusout',()=>{
