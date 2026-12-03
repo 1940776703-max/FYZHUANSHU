@@ -178,7 +178,7 @@ const stamp = ()=>{const d=new Date();return d.getFullYear()+String(d.getMonth()
 function getPath(o,p){return p.split('.').reduce((a,k)=>a==null?undefined:a[k],o);}
 function setPath(o,p,v){const k=p.split('.');let a=o;for(let i=0;i<k.length-1;i++)a=a[k[i]];a[k[k.length-1]]=v;}
 const STICKER_GROUP='表情包',EMOJI_GROUP='emoji',POKE_GROUP='拍一拍文案',POKE_RATE=8,STICKER_REPLY_RATE=20;
-const BURST_WINDOW_MS=8000;    /* v168：连发判定窗口 8 秒 */
+const BURST_WINDOW_MS=8000;    /* v169：连发判定窗口 8 秒；上一轮回复全部落地后才启动下一轮 */
 const BURST_REPLY_RATE=15;     /* 连发判定：8 秒窗口内多条消息时，每条按 15% 概率判定是否命中；全部未命中时兜底至少回一条 */
 const JOIN_MODE_OFF='off',JOIN_MODE_1_3='1-3',JOIN_MODE_2_4='2-4';
 const DEFAULT_WORDS=['嗯','好','哈哈','知道了','稍等','可以','好的','收到','是的','不是','谢谢','对不起','没关系','在吗','来了','马上','明白了','辛苦了','不错','加油'];
@@ -702,20 +702,24 @@ function normalize(s){
     if(!(out.pendingReplies[p.convId]||[]).length)pushPending(p.convId,p);
   }
   /* v164：8 秒检测窗持久化。只保留仍存在的联系人、end 有效的窗口；
+     v169：waiting 窗口尚未开始计时，end 为 0 也要保留，落地后再启动。
      decided/hit 用于标记"本次窗口是否已判定/是否命中"，判定后锁定到下一条用户消息。 */
   out.replyChecks={};
   if(s.replyChecks&&typeof s.replyChecks==='object'){
     Object.keys(s.replyChecks).forEach(cid=>{
       const c=s.replyChecks[cid];if(!c)return;
       if(!out.conversations.some(x=>x.id===cid))return;
-      const end=Number(c.end);if(!(end>0))return;
+      const waiting=!!c.waiting&&!c.decided;
+      const end=Number(c.end);
+      if(!waiting&&!(end>0))return;
       out.replyChecks[cid]={
-        start:Number(c.start)||(end-BURST_WINDOW_MS),
-        end:end,
+        start:waiting?0:(Number(c.start)||(end-BURST_WINDOW_MS)),
+        end:waiting?0:end,
         count:Math.max(1,Number(c.count)||1),
         decided:!!c.decided,
         hit:!!c.hit,
-        naturalHit:!!c.naturalHit
+        naturalHit:!!c.naturalHit,
+        waiting:waiting
       };
     });
   }
@@ -2351,10 +2355,20 @@ function pauseIncomingCall(){
 function refreshIncomingCall(){
   ui.callIncomingAt=0;scheduleIncomingCall();
 }
-/* v148：每个联系人各自一套待回复与正在输入状态，互不占用同一通道 */
+/* v148：每个联系人各自一套待回复与正在输入状态，互不占用同一通道
+   v169：一条回复会拆成多条消息依次落地，只要本联系人仍有排队回复或批次内尚未落地的消息，
+   输入提示就必须保持显示——每一条消息落地前都能看到，而不是只有第一条有。 */
 function typingVisibleFor(convId){
   if(!convId)return false;
-  return !!((state.pendingReplies&&state.pendingReplies[convId]||[]).length)||!!(ui.typing&&ui.typingConv===convId);
+  return !!((state.pendingReplies&&state.pendingReplies[convId]||[]).length)
+      || !!((ui.replyBatch&&ui.replyBatch[convId]||[]).length)
+      || !!(ui.typing&&ui.typingConv===convId);
+}
+/* v169：上一轮回复尚未全部落地（排队未到点，或批次内还有消息没发出） */
+function replyRoundBusy(convId){
+  if(!convId)return false;
+  return !!((state.pendingReplies&&state.pendingReplies[convId]||[]).length)
+      || !!((ui.replyBatch&&ui.replyBatch[convId]||[]).length);
 }
 function updateTyping(){
   const bar=$('#typing-bar');if(!bar)return;
@@ -2397,21 +2411,41 @@ function replyDelay(){
   return (lo+Math.random()*(hi-lo))*1000;
 }
 /* v164：开启/加入该联系人的 8 秒检测窗。窗内只累计消息数，不做判定。
-   没有窗口、或窗口已判定（收到用户下一条主动消息）→ 开新窗。 */
+   没有窗口、或窗口已判定（收到用户下一条主动消息）→ 开新窗。
+   v169：若上一轮回复的消息还没全部落地，本轮只累计条数并标记 waiting，
+   等上一轮全部落地后再真正开始 8 秒窗口并计时判定。 */
 function openReplyCheck(conv){
   if(!state.replyChecks)state.replyChecks={};
   ui.replyCheckTimers=ui.replyCheckTimers||{};
   const now=Date.now();
   let ck=state.replyChecks[conv.id];
-  if(!ck||ck.decided){
+  /* 上一轮仍在落地：不倒计时，只把用户消息累计进待开窗的计数 */
+  if(replyRoundBusy(conv.id)){
+    if(!ck||ck.decided){ck={start:0,end:0,count:0,decided:false,hit:false,waiting:true};state.replyChecks[conv.id]=ck;}
+    ck.waiting=true;ck.count++;
     if(ui.replyCheckTimers[conv.id]){clearTimeout(ui.replyCheckTimers[conv.id]);delete ui.replyCheckTimers[conv.id];}
-    ck={start:now,end:now+BURST_WINDOW_MS,count:0,decided:false,hit:false};
+    flushSave();
+    return;
+  }
+  if(!ck||ck.decided||ck.waiting){
+    if(ui.replyCheckTimers[conv.id]){clearTimeout(ui.replyCheckTimers[conv.id]);delete ui.replyCheckTimers[conv.id];}
+    ck={start:now,end:now+BURST_WINDOW_MS,count:0,decided:false,hit:false,waiting:false};
     state.replyChecks[conv.id]=ck;
   }
   ck.count++;
   /* 计数变化后立即写盘：窗口内连发条数必须准确持久化，刷新后判定才不会把连发误判为孤立 */
   flushSave();
   scheduleReplyCheckTimer(conv.id,Math.max(0,Number(ck.end)-Date.now()));
+}
+/* v169：上一轮全部落地后，把累计的 waiting 窗口正式启动（8 秒从这一刻开始算） */
+function resumeDeferredReplyCheck(convId){
+  const ck=state.replyChecks&&state.replyChecks[convId];
+  if(!ck||!ck.waiting||ck.decided)return;
+  if(replyRoundBusy(convId))return;
+  const now=Date.now();
+  ck.waiting=false;ck.start=now;ck.end=now+BURST_WINDOW_MS;ck.count=Math.max(1,Number(ck.count)||1);
+  flushSave();
+  scheduleReplyCheckTimer(convId,BURST_WINDOW_MS);
 }
 function scheduleReplyCheckTimer(convId,delay){
   ui.replyCheckTimers=ui.replyCheckTimers||{};
@@ -2423,7 +2457,7 @@ function decideReplyCheck(convId){
   ui.replyCheckTimers=ui.replyCheckTimers||{};
   clearTimeout(ui.replyCheckTimers[convId]);delete ui.replyCheckTimers[convId];
   const ck=state.replyChecks&&state.replyChecks[convId];
-  if(!ck||ck.decided)return;
+  if(!ck||ck.decided||ck.waiting)return;
   ck.decided=true;
   const conv=convById(convId);
   if(!conv){flushSave();return;}
@@ -2473,7 +2507,12 @@ function finishReply(force,convId,kind){
     const batchLeft=(ui.replyBatch[conv.id]||[]).length;
     if(ui.convId===conv.id&&!pendingLeft&&!batchLeft){ui.typing=false;ui.typingConv=null;}
     updateTyping();
+    /* v169：本轮最后一条消息已落地，下一轮 8 秒窗口此刻才允许启动 */
+    resumeDeferredReplyCheck(conv.id);
   };
+  /* v169：从回复开始落地到最后一条消息落地前，输入提示始终显示（每一条消息落地前都可见） */
+  ui.typingText=state.config.typingText||'正在输入';
+  if(ui.convId===conv.id){ui.typing=true;ui.typingConv=conv.id;updateTyping();}
   const c=state.config,msgs=convMessages(conv);
   msgs.forEach(m=>{if(m.role==='user'){m.received=true;m.read=true;}});
   if(!force&&c.ignoreEnabled&&Math.random()*100<IGNORE_RATE){
@@ -2508,6 +2547,8 @@ function finishReply(force,convId,kind){
   const sender=conv.type==='group'?randomMember(conv):null;
   const sendOne=(item,i)=>{
     const text=item.text||'',image=item.image||null;
+    /* v169：每条消息落地前都刷新一次输入提示，避免中间某条落地后提示提前消失 */
+    if(ui.convId===conv.id){ui.typing=true;ui.typingConv=conv.id;}
     msgs.push({id:uid(),role:'other',text:text,image:image,ts:Date.now(),memberId:sender?sender.id:null,quote:i===0?quote:null,quoteId:i===0?quoteId:null,read:false});
     saveState();bumpUnread(conv.id);if(active&&!document.hidden)renderChat();notify(text||'[表情包]',sender,conv);
   };
@@ -2668,12 +2709,14 @@ function reconcileBackground(){
   if(!state.replyChecks)state.replyChecks={};
   Object.keys(state.replyChecks).forEach(cid=>{
     const ck=state.replyChecks[cid];
-    if(!ck||ck.decided)return;
+    if(!ck||ck.decided||ck.waiting)return;
     if(!convById(cid)){delete state.replyChecks[cid];flushSave();return;}
     const remain=Number(ck.end)-now;
     if(remain<=0)decideReplyCheck(cid);
     else scheduleReplyCheckTimer(cid,remain);
   });
+  /* v169：刷新后仍处于 waiting 的窗口，由上一轮回复的落地流程唤醒；若上一轮已全部落地则立即启动 */
+  Object.keys(state.replyChecks).forEach(cid=>resumeDeferredReplyCheck(cid));
   updateTyping();
   /* v157：主动发送只由周期决定，页面一打开就按周期调度，与后台保活开关解耦。
      后台保活仅增强切后台/关页后的存活（心跳自愈 + Wake Lock + 周期同步兜底）。 */
@@ -5694,6 +5737,9 @@ async function init(){
    与 __pickTrace 一样默认无副作用，仅被调用时才返回快照或构造测试场景。 */
 window.__rulesProbe={
   consts:()=>({BURST_WINDOW_MS,BURST_REPLY_RATE,POKE_RATE,STICKER_REPLY_RATE}),
+  roundBusy:(convId)=>replyRoundBusy(convId||activeConv()&&activeConv().id),
+  check:(convId)=>{const c=state.replyChecks&&state.replyChecks[convId||activeConv()&&activeConv().id];return c?{start:c.start,end:c.end,count:c.count,decided:!!c.decided,hit:!!c.hit,waiting:!!c.waiting}:null;},
+  typingFor:(convId)=>typingVisibleFor(convId||activeConv()&&activeConv().id),
   pick:(n,convId)=>pickCards(n,true,convId||activeConv()&&activeConv().id),
   join:()=>replyCount(),
   letterWeights:(convId)=>letterReplySourceWeights(convId||activeConv()&&activeConv().id).weights,
