@@ -792,6 +792,18 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
 .contact-manage-row .icon-btn svg{width:16px;height:16px}
 /* v109：联系人行的专属字卡入口，紧凑显示避免挤压名字 */
 .contact-manage-row .mini-btn{flex:none;padding:5px 8px;font-size:11px;gap:4px;display:inline-flex;align-items:center}
+/* v172 建群联系人选择与群内定向问卷 */
+.group-pick-list{display:flex;flex-direction:column;gap:7px;max-height:38dvh;overflow-y:auto;margin:4px 0 12px}
+.group-pick-row{width:100%;display:flex;align-items:center;gap:10px;padding:9px 10px;border:1px solid var(--line);border-radius:12px;text-align:left}
+.group-pick-row.selected{border-color:var(--text);background:var(--surface-2)}
+.group-pick-row .avatar{width:32px;height:32px;border-radius:50%;overflow:hidden;flex:none;display:grid;place-items:center;font-size:12px;color:#fff;background:var(--surface-2)}
+.group-pick-row .avatar img{width:100%;height:100%;object-fit:cover}
+.group-pick-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;color:var(--text)}
+.group-pick-check{width:18px;height:18px;display:grid;place-items:center;color:var(--text);flex:none}
+.quiz-target-row{display:flex;flex-wrap:wrap;gap:6px}
+.quiz-target-chip{padding:6px 10px;border-radius:14px;border:1px solid var(--line);font-size:11px;color:var(--muted)}
+.quiz-target-chip.active{border-color:var(--text);background:var(--surface-2);color:var(--text)}
+.quiz-answer-name{color:var(--muted)}
 .contact-editor{display:flex;flex-direction:column;gap:14px;margin-top:4px}
 .contact-editor .profile-avatar{width:58px;height:58px;font-size:20px}
 .contact-editor .profile-edit-fields .field{padding-bottom:8px}
