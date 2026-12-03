@@ -178,7 +178,7 @@ const stamp = ()=>{const d=new Date();return d.getFullYear()+String(d.getMonth()
 function getPath(o,p){return p.split('.').reduce((a,k)=>a==null?undefined:a[k],o);}
 function setPath(o,p,v){const k=p.split('.');let a=o;for(let i=0;i<k.length-1;i++)a=a[k[i]];a[k[k.length-1]]=v;}
 const STICKER_GROUP='表情包',EMOJI_GROUP='emoji',POKE_GROUP='拍一拍文案',POKE_RATE=8,STICKER_REPLY_RATE=20;
-const BURST_WINDOW_MS=8000;    /* v169：连发判定窗口 8 秒；上一轮回复全部落地后才启动下一轮 */
+const BURST_WINDOW_MS=8000;    /* v170：连发判定窗口 8 秒；上一轮回复全部落地后才启动下一轮 */
 const BURST_REPLY_RATE=15;     /* 连发判定：8 秒窗口内多条消息时，每条按 15% 概率判定是否命中；全部未命中时兜底至少回一条 */
 const JOIN_MODE_OFF='off',JOIN_MODE_1_3='1-3',JOIN_MODE_2_4='2-4';
 const DEFAULT_WORDS=['嗯','好','哈哈','知道了','稍等','可以','好的','收到','是的','不是','谢谢','对不起','没关系','在吗','来了','马上','明白了','辛苦了','不错','加油'];
@@ -2499,7 +2499,12 @@ const REPLY_GAP_MIN_MS=1000;
 const REPLY_GAP_MAX_MS=10000;
 function finishReply(force,convId,kind){
   const conv=convById(convId)||activeConv();if(!conv)return;
-  const active=ui.convId===conv.id;
+  /* v170：不要在回复开始时缓存"是否正在看这个会话"。一组连句可能持续几十秒，
+     期间切到别的联系人或页面再回来，旧缓存会让后续消息落地时不重渲染，
+     表现为对方回复看不到、退出重进才出现。每条消息落地时实时判断并补渲染。 */
+  const renderIfActive=()=>{
+    if(ui.convId===conv.id&&ui.screen==='chat')renderChat();
+  };
   /* v159：不再整体清除这位联系人的待回复队列；每条排队回复由自己的定时器在落地前移除，
      其它仍在排队的回复不受影响。这里只兜底清掉已失效的空定时器表。 */
   const stopTyping=()=>{
@@ -2507,6 +2512,12 @@ function finishReply(force,convId,kind){
     const batchLeft=(ui.replyBatch[conv.id]||[]).length;
     if(ui.convId===conv.id&&!pendingLeft&&!batchLeft){ui.typing=false;ui.typingConv=null;}
     updateTyping();
+    /* v170 兜底：整批落地后若可见消息数与状态不一致，强制重渲染，杜绝"退出重进才看到" */
+    if(ui.convId===conv.id&&ui.screen==='chat'){
+      const domCount=document.querySelectorAll('#chat-scroll .msg').length;
+      const storeCount=convMessages(conv).length;
+      if(domCount!==storeCount)renderChat();
+    }
     /* v169：本轮最后一条消息已落地，下一轮 8 秒窗口此刻才允许启动 */
     resumeDeferredReplyCheck(conv.id);
   };
@@ -2517,20 +2528,20 @@ function finishReply(force,convId,kind){
   msgs.forEach(m=>{if(m.role==='user'){m.received=true;m.read=true;}});
   if(!force&&c.ignoreEnabled&&Math.random()*100<IGNORE_RATE){
     msgs.push({id:uid(),role:'other',type:'ignored',text:'对方已读不回',ts:Date.now(),read:false,memberId:null,quote:null});
-    saveState();bumpUnread(conv.id);stopTyping();if(active&&!document.hidden)renderChat();return;
+    saveState();bumpUnread(conv.id);stopTyping();renderIfActive();return;
   }
   /* v162 拍一拍(公共+专属)全局 8%：作为单独消息发送，不占文字条数、不参与来源权重 */
   const tpls=pokeTemplates();
   if(tpls.length&&Math.random()*100<POKE_RATE){
     const text=pokeText(tpls[Math.floor(Math.random()*tpls.length)],selfIdentity(conv).name);
     msgs.push({id:uid(),role:'other',type:'poke',text:text,ts:Date.now(),read:false,memberId:null,quote:null});
-    saveState();bumpUnread(conv.id);if(active&&!document.hidden)renderChat();notify(text,null,conv);
+    saveState();bumpUnread(conv.id);renderIfActive();notify(text,null,conv);
   }
   /* v162 表情包(公共+专属)全局 20%：独立于来源权重与文字条数，命中即发 1 张单独消息 */
   const sticker=pickSticker(conv.id);
   if(sticker&&Math.random()*100<STICKER_REPLY_RATE){
     msgs.push({id:uid(),role:'other',text:sticker.text||'表情包',image:sticker.image,ts:Date.now(),read:false,memberId:null,quote:null});
-    saveState();bumpUnread(conv.id);if(active&&!document.hidden)renderChat();notify(sticker.text||'[表情包]',null,conv);
+    saveState();bumpUnread(conv.id);renderIfActive();notify(sticker.text||'[表情包]',null,conv);
   }
   const count=replyCount();
   const contents=pickReplyContents(count,false,conv.id);
@@ -2550,7 +2561,7 @@ function finishReply(force,convId,kind){
     /* v169：每条消息落地前都刷新一次输入提示，避免中间某条落地后提示提前消失 */
     if(ui.convId===conv.id){ui.typing=true;ui.typingConv=conv.id;}
     msgs.push({id:uid(),role:'other',text:text,image:image,ts:Date.now(),memberId:sender?sender.id:null,quote:i===0?quote:null,quoteId:i===0?quoteId:null,read:false});
-    saveState();bumpUnread(conv.id);if(active&&!document.hidden)renderChat();notify(text||'[表情包]',sender,conv);
+    saveState();bumpUnread(conv.id);renderIfActive();notify(text||'[表情包]',sender,conv);
   };
   /* 每一条内容都是一条独立消息依次发出；句数概率即消息条数，不在一条消息里拼接多张字卡 */
   /* 第一条立即发出，其后每条与前一条间隔 1~10 秒（含端点）随机，逐条累加；同一批的随机间隔预先固定，避免重渲染导致间隔漂移 */
@@ -5740,6 +5751,7 @@ window.__rulesProbe={
   roundBusy:(convId)=>replyRoundBusy(convId||activeConv()&&activeConv().id),
   check:(convId)=>{const c=state.replyChecks&&state.replyChecks[convId||activeConv()&&activeConv().id];return c?{start:c.start,end:c.end,count:c.count,decided:!!c.decided,hit:!!c.hit,waiting:!!c.waiting}:null;},
   typingFor:(convId)=>typingVisibleFor(convId||activeConv()&&activeConv().id),
+  msgCount:(convId)=>{const c=convById(convId||activeConv()&&activeConv().id);return c?convMessages(c).length:0;},
   pick:(n,convId)=>pickCards(n,true,convId||activeConv()&&activeConv().id),
   join:()=>replyCount(),
   letterWeights:(convId)=>letterReplySourceWeights(convId||activeConv()&&activeConv().id).weights,
