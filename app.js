@@ -178,7 +178,7 @@ const stamp = ()=>{const d=new Date();return d.getFullYear()+String(d.getMonth()
 function getPath(o,p){return p.split('.').reduce((a,k)=>a==null?undefined:a[k],o);}
 function setPath(o,p,v){const k=p.split('.');let a=o;for(let i=0;i<k.length-1;i++)a=a[k[i]];a[k[k.length-1]]=v;}
 const STICKER_GROUP='表情包',EMOJI_GROUP='emoji',POKE_GROUP='拍一拍文案',POKE_RATE=8,STICKER_REPLY_RATE=20;
-const BURST_WINDOW_MS=8000;    /* v181：判定窗口 8 秒；群成员头像昵称跟随联系人；群成员独立 50% 同时回复；我方造词/对方字卡频率统计，表情包不计入；主动发送周期遇群聊直接跳过；发送消息增量渲染不卡顿 */
+const BURST_WINDOW_MS=8000;    /* v182：判定窗口 8 秒；群成员头像昵称跟随联系人；群成员独立 50% 同时回复；我方造词/对方字卡频率统计，表情包不计入；主动发送周期遇群聊直接跳过；发送消息增量渲染不卡顿；修复回复后台落地后"正在输入"残留 */
 const BURST_REPLY_RATE=15;     /* 单聊：8 秒窗口内多条消息时，每条按 15% 概率判定；全部未命中时兜底至少回一条 */
 const GROUP_MEMBER_REPLY_RATE=50; /* v178 群聊：每条用户消息到达时，每位成员各自独立 50% 判定是否回复（不再等 8 秒窗口） */
 const GROUP_REPLY_GAP_MIN_MS=1200,GROUP_REPLY_GAP_MAX_MS=2500; /* v177 群聊多位成员同时回复：消息依次落地的短间隔 */
@@ -2569,12 +2569,13 @@ function refreshIncomingCall(){
    输入提示就必须保持显示——每一条消息落地前都能看到，而不是只有第一条有。 */
 function typingVisibleFor(convId){
   if(!convId)return false;
-  if((state.pendingReplies&&state.pendingReplies[convId]||[]).some(p=>p&&p.kind==='peer')) {
-    if(Object.keys(ui.typingSpeakers[convId]||{}).length)return true;
-  }
+  /* v182：只按客观未落地状态判定，不再依赖 ui.typing 标志。
+     旧逻辑把 ui.typing 当作独立真值来源：用户切到别的会话时，回复在后台落地，
+     stopTyping() 的 ui.convId===conv.id 条件不成立，标志就残留在旧会话上，
+     切回来便出现"消息已全部落地但正在输入仍在"的幽灵提示。 */
   return !!((state.pendingReplies&&state.pendingReplies[convId]||[]).length)
       || !!((ui.replyBatch&&ui.replyBatch[convId]||[]).length)
-      || !!(ui.typing&&ui.typingConv===convId);
+      || !!(ui.typingSpeakers&&Object.keys(ui.typingSpeakers[convId]||{}).length);
 }
 /* v176：正在输入的群成员集合（同一会话可多人并列显示）。
    memberId -> 计数，支持多条并发时同一成员多次占位。 */
@@ -2665,6 +2666,9 @@ function enqueueReply(conv,force,kind,delay,meta){
     finishReply(!!item.force,conv.id,item.kind,item.meta);
   },delay);
   timers[item.id]=timer;
+  /* v182：排队状态刚变化，立即按客观状态刷新提示条（单聊没有发言人占位，
+     若不在入队后刷新，判定与入队之间那次 updateTyping 会把提示条留在隐藏态） */
+  updateTyping();
 }
 function replyDelay(){
   const c=state.config;
@@ -2837,7 +2841,8 @@ function finishPeerReply(conv,meta,nextRate){
   const q=state.pendingReplies&&state.pendingReplies[convId];
   const batchLeft=ui.replyBatch[convId]||[];
   if((!q||!q.length)&&!batchLeft.length&&!Object.keys(ui.typingSpeakers[convId]||{}).length){
-    if(ui.convId===convId){ui.typing=false;ui.typingConv=null;}
+    /* v182：后台落地时用户可能已在别的会话，按会话归属清理而非按当前页面清理 */
+    if(ui.typingConv===convId||ui.convId===convId){ui.typing=false;ui.typingConv=null;}
     updateTyping();resumeDeferredReplyCheck(convId);
   }
 }
@@ -2857,7 +2862,8 @@ function finishReply(force,convId,kind,meta){
     const batchLeft=(ui.replyBatch[conv.id]||[]).length;
     /* v176：已排队的互回也持有正在输入占位，必须一并计入，避免提示提前消失 */
     const speakersLeft=Object.keys(ui.typingSpeakers[conv.id]||{}).length;
-    if(ui.convId===conv.id&&!pendingLeft&&!batchLeft&&!speakersLeft){ui.typing=false;ui.typingConv=null;}
+    /* v182：同上，后台落地也要清掉属于该会话的标志，避免切回来残留 */
+    if(!pendingLeft&&!batchLeft&&!speakersLeft&&(ui.typingConv===conv.id||ui.convId===conv.id)){ui.typing=false;ui.typingConv=null;}
     updateTyping();
     /* v170 兜底：整批落地后若可见消息数与状态不一致，强制重渲染，杜绝"退出重进才看到" */
     if(ui.convId===conv.id&&ui.screen==='chat'){
@@ -2980,6 +2986,8 @@ function finishReply(force,convId,kind,meta){
     },at);
     ui.replyBatch[conv.id].push(h);
   });
+  /* v182：批次定时器已全部登记，刷新一次提示条，保证连句期间提示连续可见 */
+  updateTyping();
 }
 /* v180：主动发送周期为纯跳过模式——只认当前打开的单聊。
    当前打开的是群聊（或没有会话）时，本次周期直接跳过，不向任何会话发送消息，只推进 lastProactiveAt。 */
@@ -3819,7 +3827,7 @@ function renderChat(keepScroll,appendMsg){
   const topExtra=reactionChip+'<button class="icon-btn" data-act="chat-menu">'+ic('more',20)+'</button>';
   const topHTML=topbar(title,topExtra,null,quizChip);
   /* v127：正在输入提示改为透明浮层，挂在输入栏上方、脱离文档流，不占高度、不拦截触摸 */
-  const typingBar='<div class="typing" id="typing-bar" '+(ui.typing?'':'hidden')+'>'+
+  const typingBar='<div class="typing" id="typing-bar" '+(conv&&typingVisibleFor(conv.id)?'':'hidden')+'>'+
       '<span class="typing-avatar-single">'+avatarHTML(typingAvatar,typingName,typingColor,22)+'</span>'+
       '<span class="typing-avatars" hidden></span>'+
       '<span class="typing-text">'+esc(ui.typingText||'正在输入')+'</span>'+
