@@ -178,8 +178,8 @@ const stamp = ()=>{const d=new Date();return d.getFullYear()+String(d.getMonth()
 function getPath(o,p){return p.split('.').reduce((a,k)=>a==null?undefined:a[k],o);}
 function setPath(o,p,v){const k=p.split('.');let a=o;for(let i=0;i<k.length-1;i++)a=a[k[i]];a[k[k.length-1]]=v;}
 const STICKER_GROUP='表情包',EMOJI_GROUP='emoji',POKE_GROUP='拍一拍文案',POKE_RATE=8,STICKER_REPLY_RATE=20;
-const BURST_WINDOW_MS=5000;    /* v166：连发判定窗口 5 秒 */
-const BURST_REPLY_RATE=15;     /* 连发判定：5 秒窗口内多条消息时，每条按 15% 概率判定是否命中；全部未命中时兜底至少回一条 */
+const BURST_WINDOW_MS=8000;    /* v168：连发判定窗口 8 秒 */
+const BURST_REPLY_RATE=15;     /* 连发判定：8 秒窗口内多条消息时，每条按 15% 概率判定是否命中；全部未命中时兜底至少回一条 */
 const JOIN_MODE_OFF='off',JOIN_MODE_1_3='1-3',JOIN_MODE_2_4='2-4';
 const DEFAULT_WORDS=['嗯','好','哈哈','知道了','稍等','可以','好的','收到','是的','不是','谢谢','对不起','没关系','在吗','来了','马上','明白了','辛苦了','不错','加油'];
 /* 拼字默认词库：用户可自行添加、修改、删除，数量不限。
@@ -461,7 +461,7 @@ function makeDefaults(){
     spellWords:clone(DEFAULT_SPELL_WORDS),
     spellLibVersion:SPELL_LIB_VERSION,
     pendingReplies:{},  /* v148：待落地回复按联系人 convId 分开存储，刷新/重启后各自按原定时间补发，互不占用通道 */
-    replyChecks:{},  /* v164：5 秒检测窗，按联系人独立；窗内只累计消息，窗口结束时统一判定一次并锁定 */
+    replyChecks:{},  /* v164：8 秒检测窗，按联系人独立；窗内只累计消息，窗口结束时统一判定一次并锁定 */
     pendingReactions:{},
     reactionUnread:{},
     quizUnread:{},
@@ -701,7 +701,7 @@ function normalize(s){
     const p=s.pendingReply;
     if(!(out.pendingReplies[p.convId]||[]).length)pushPending(p.convId,p);
   }
-  /* v164：5 秒检测窗持久化。只保留仍存在的联系人、end 有效的窗口；
+  /* v164：8 秒检测窗持久化。只保留仍存在的联系人、end 有效的窗口；
      decided/hit 用于标记"本次窗口是否已判定/是否命中"，判定后锁定到下一条用户消息。 */
   out.replyChecks={};
   if(s.replyChecks&&typeof s.replyChecks==='object'){
@@ -2363,7 +2363,7 @@ function updateTyping(){
   const sp=bar.querySelector('.typing-text');if(sp)sp.textContent=ui.typingText||'正在输入';
 }
 /* v164 消息回复判定（替换 v162 的"每条各自判定"）：
-   用户发言先开启/加入一个 5 秒检测窗，窗内只累计消息、不做判定；
+   用户发言先开启/加入一个 8 秒检测窗，窗内只累计消息、不做判定；
    窗口结束时统一判定一次：窗内仅 1 条 → 100% 回复；超过 1 条 → 每条按 BURST_REPLY_RATE(15%) 判定，若整批都未命中则兜底至少判定一条回复。
    判定后该窗口锁定，等用户下一次主动消息再开启新检测窗。
    命中才入队，并在用户设定的最短—最长时间内落地；未命中则本批不回复、不显示正在输入。
@@ -2396,7 +2396,7 @@ function replyDelay(){
   if(hi<lo){const t=lo;lo=hi;hi=t;}
   return (lo+Math.random()*(hi-lo))*1000;
 }
-/* v164：开启/加入该联系人的 5 秒检测窗。窗内只累计消息数，不做判定。
+/* v164：开启/加入该联系人的 8 秒检测窗。窗内只累计消息数，不做判定。
    没有窗口、或窗口已判定（收到用户下一条主动消息）→ 开新窗。 */
 function openReplyCheck(conv){
   if(!state.replyChecks)state.replyChecks={};
@@ -2449,7 +2449,7 @@ function triggerReply(force,convId){
     enqueueReply(conv,true,'manual',replyDelay());
     return;
   }
-  /* 用户普通发言：先累计到 5 秒检测窗，窗口结束时统一判定一次 */
+  /* 用户普通发言：先累计到 8 秒检测窗，窗口结束时统一判定一次 */
   openReplyCheck(conv);
 }
 /* v162 连句三档：off=仅 1 条；1-3 = 1条25%/2条45%/3条30%；2-4 = 2条25%/3条45%/4条30%。
@@ -2664,7 +2664,7 @@ function reconcileBackground(){
       }
     });
   });
-  /* v164：恢复未判定的 5 秒检测窗：到期的立即判定，未到期的按剩余时间重建定时器 */
+  /* v164：恢复未判定的 8 秒检测窗：到期的立即判定，未到期的按剩余时间重建定时器 */
   if(!state.replyChecks)state.replyChecks={};
   Object.keys(state.replyChecks).forEach(cid=>{
     const ck=state.replyChecks[cid];
@@ -3690,7 +3690,7 @@ function renderSettings(){
       quoteRateRow()+
       joinModeRow()+
       '<div class="join-hint">关闭：仅发 1 条；1-3 句：1 条 25% / 2 条 45% / 3 条 30%；2-4 句：2 条 25% / 3 条 45% / 4 条 30%。拍一拍（公共+专属）全局 8%、表情包（公共+专属）全局 20%，均作为单独消息发送，不占文字条数、不受来源概率影响</div>'+
-      '<div class="join-hint">回复判定：孤立消息（5 秒内仅此一条）100% 回复；5 秒内连续发送多条时，每条按 15% 概率判定，如果都未命中则至少判定一条回复，判定后在最短—最长等待时间内落地</div>'+
+      '<div class="join-hint">回复判定：孤立消息（8 秒内仅此一条）100% 回复；8 秒内连续发送多条时，每条按 15% 概率判定，如果都未命中则至少判定一条回复，判定后在最短—最长等待时间内落地</div>'+
       toggleRow('拼字发送','config.spellEnabled')+
       '<div class="join-hint">聊天来源概率：单联系人——拼字开为公共字卡 30%/公共灵感 20%/拼字 20%/完全随机 30%，拼字关为公共字卡 30%/公共灵感 30%/完全随机 40%；多联系人有专属字卡——拼字开为公共 15%/专属字卡 30%/专属灵感 15%/拼字 10%/完全随机 30%，拼字关为公共 20%/专属字卡 30%/专属灵感 20%/完全随机 30%；多联系人无专属字卡——拼字开为公共 30%/专属灵感 20%/拼字 20%/完全随机 30%，拼字关为公共 45%/专属灵感 35%/完全随机 20%。多联系人时公共灵感不抽取。某来源为空时其权重按比例分摊给其余来源</div>'+
       spellCountRow()+
@@ -5690,5 +5690,32 @@ async function init(){
      聊天页重建恢复时必须显式写回原滚动位置，否则会被 renderScreen 的贴底值覆盖。 */
   saveNav(restoreScroll!=null?{screen:screen,convId:ui.convId,scroll:restoreScroll}:{screen:screen,convId:ui.convId});
 }
+/* 只读规则探针：供自动化回归直接检查常量与概率分布；产品逻辑完全不依赖它。
+   与 __pickTrace 一样默认无副作用，仅被调用时才返回快照或构造测试场景。 */
+window.__rulesProbe={
+  consts:()=>({BURST_WINDOW_MS,BURST_REPLY_RATE,POKE_RATE,STICKER_REPLY_RATE}),
+  pick:(n,convId)=>pickCards(n,true,convId||activeConv()&&activeConv().id),
+  join:()=>replyCount(),
+  letterWeights:(convId)=>letterReplySourceWeights(convId||activeConv()&&activeConv().id).weights,
+  setScene:o=>{
+    const conv=id=>({id:id,type:'single',name:id==='ruleC1'?'甲':'乙',avatar:null,color:'#888',messages:[],background:null,inspOwn:true,memberProfiles:{}});
+    state.conversations=o.multi?[conv('ruleC1'),conv('ruleC2')]:[conv('ruleC1')];
+    state.cards=[{id:'pub1',text:'PUB_TAG',image:null,group:'默认',createdAt:1,blocked:false}];
+    if(o.own)state.cards.push({id:'own1',text:'OWN_TAG',image:null,group:'默认',owner:'ruleC1',createdAt:2,blocked:false});
+    state.inspiration=[{id:'ip1',text:'PUBINSP_TAG',owner:null},{id:'io1',text:'OWNINSP_TAG',owner:'ruleC1'}];
+    state.spellWords=['SPELL_TAG'];
+    state.config.spellEnabled=!!o.spell;
+    state.config.joinMode=o.joinMode||'off';
+    state.groups=[{name:'默认',blocked:false},{name:'表情包',blocked:false},{name:'emoji',blocked:false},{name:'拍一拍文案',blocked:false}];
+    return 1;
+  },
+  normalizeCheck:()=>{
+    state.replyChecks['ghost']={start:Date.now(),end:Date.now()+8000,count:1,decided:false,hit:false};
+    state.letterDrafts['ghost']={blocks:[{t:'text',v:'x'}],ts:Date.now()};
+    state.callLogs=[{id:'bad',convId:'ghost',at:Date.now(),duration:0},{id:'ok',convId:'ruleC1',at:Date.now(),duration:30}];
+    state=normalize(state);
+    return {checks:Object.keys(state.replyChecks||{}),drafts:Object.keys(state.letterDrafts||{}),logs:(state.callLogs||[]).map(x=>x.id)};
+  }
+};
 init();
 })();
