@@ -178,7 +178,7 @@ const stamp = ()=>{const d=new Date();return d.getFullYear()+String(d.getMonth()
 function getPath(o,p){return p.split('.').reduce((a,k)=>a==null?undefined:a[k],o);}
 function setPath(o,p,v){const k=p.split('.');let a=o;for(let i=0;i<k.length-1;i++)a=a[k[i]];a[k[k.length-1]]=v;}
 const STICKER_GROUP='表情包',EMOJI_GROUP='emoji',POKE_GROUP='拍一拍文案',POKE_RATE=8,STICKER_REPLY_RATE=20;
-const BURST_WINDOW_MS=8000;    /* v173：连发判定窗口 8 秒；上一轮回复全部落地后才启动下一轮；群成员头像昵称实时跟随联系人，本人群内可自定义 */
+const BURST_WINDOW_MS=8000;    /* v175：连发判定窗口 8 秒；群成员头像昵称跟随联系人；多成员群通话；我方造词/对方字卡频率统计，表情包不计入 */
 const BURST_REPLY_RATE=15;     /* 连发判定：8 秒窗口内多条消息时，每条按 15% 概率判定是否命中；全部未命中时兜底至少回一条 */
 const JOIN_MODE_OFF='off',JOIN_MODE_1_3='1-3',JOIN_MODE_2_4='2-4';
 const DEFAULT_WORDS=['嗯','好','哈哈','知道了','稍等','可以','好的','收到','是的','不是','谢谢','对不起','没关系','在吗','来了','马上','明白了','辛苦了','不错','加油'];
@@ -471,6 +471,7 @@ function makeDefaults(){
     letterUnread:0,
     letterDrafts:{},  /* v160：信件草稿箱，按联系人 convId 独立暂存未寄出的信件 */
     callLogs:[],  /* v163：通话记录，仅记录已接通的通话时间与时长 */
+    cardUsage:{}, /* v174：字卡使用记录，按自然月 { ym: { cardId: {text,me,other} } } */
     conversations:[
       {id:uid(),type:'single',name:'对方',avatar:null,color:'#8c8c8c',messages:[],background:null}
     ],
@@ -834,6 +835,22 @@ function normalize(s){
     mode:r.mode==='video'?'video':'voice',
     role:r.role==='incoming'?'incoming':'outgoing'
   })).sort((a,b)=>b.at-a.at).slice(0,1000);
+  /* v174：字卡使用记录。保留结构合法的月份与条目，文本截断、计数收敛；卡可已在卡库删除仍保留历史使用 */
+  out.cardUsage={};
+  if(s.cardUsage&&typeof s.cardUsage==='object'){
+    Object.keys(s.cardUsage).forEach(ym=>{
+      if(!/^\d{4}-\d{2}$/.test(ym))return;
+      const bucket=s.cardUsage[ym];if(!bucket||typeof bucket!=='object')return;
+      const clean={};
+      Object.keys(bucket).forEach(cid=>{
+        const e=bucket[cid];if(!e||typeof e!=='object')return;
+        const me=Math.max(0,Math.round(Number(e.me)||0)),other=Math.max(0,Math.round(Number(e.other)||0));
+        if(!me&&!other)return;
+        clean[String(cid)]={text:String(e.text||'').slice(0,80),me:me,other:other};
+      });
+      if(Object.keys(clean).length)out.cardUsage[ym]=clean;
+    });
+  }
   return out;
 }
 /* v158：用户删除字卡时，若删除的是内置 emoji/拍一拍文案，记入墓碑，刷新后不再补回。
@@ -911,7 +928,7 @@ function flushSave(){
 function saveState(){clearTimeout(saveTimer);saveTimer=setTimeout(flushSave,100);}
 
 /* ----------------------------------------------------------- small pieces */
-const ui={screen:'conversations',convId:null,draft:'',draftConv:null,draftComposing:false,typing:false,typingConv:null,typingText:'正在输入',peek:new Set(),locatedId:null,selected:new Set(),filter:TEXT_MODULE,cardGroup:'全部',query:'',moveTargets:[],pendingConfirm:null,replyTimers:{},replyBatch:{},userMsgTick:{},replyCheckTimers:{},proTimer:null,nextProactiveAt:0,keepAliveTimer:null,wakeLock:null,wakeLockGen:0,toastTimer:null,recording:null,voiceAudio:null,voicePlayingId:null,profileTarget:null,contactDraft:null,editingContactId:null,chatFrom:null,longPressAt:0,lastPokeTap:0,cardImages:[],cssDraft:null,quizDraft:null,quizTimers:{},reactionTimers:{},quoteTarget:null,call:null,callTimer:null,callIncomingTimer:null,callConnectTimer:null,callAutoHangTimer:null,callMissTimer:null,callMiniDrag:null,plusOpen:false,calYear:0,calMonth:0,calDay:null,diaryEmoji:null,diaryStatus:null,diaryText:'',diaryTimer:null,diaryNextAt:0,letterDraft:null,letterTo:null,letterView:'list',letterActiveId:null,letterTimers:{},letterQuoteExpanded:false,letterDraftExit:null,groupDraft:null,keepAliveExampleAt:0,keepAliveExampleDue:0,ownConvId:null,ownFilter:TEXT_MODULE,ownGroup:'默认',inspFilter:'global',inputCache:{},wordStatMonth:'',callLogPage:0};
+const ui={screen:'conversations',convId:null,draft:'',draftConv:null,draftComposing:false,typing:false,typingConv:null,typingText:'正在输入',peek:new Set(),locatedId:null,selected:new Set(),filter:TEXT_MODULE,cardGroup:'全部',query:'',moveTargets:[],pendingConfirm:null,replyTimers:{},replyBatch:{},userMsgTick:{},replyCheckTimers:{},proTimer:null,nextProactiveAt:0,keepAliveTimer:null,wakeLock:null,wakeLockGen:0,toastTimer:null,recording:null,voiceAudio:null,voicePlayingId:null,profileTarget:null,contactDraft:null,editingContactId:null,chatFrom:null,longPressAt:0,lastPokeTap:0,cardImages:[],cssDraft:null,quizDraft:null,quizTimers:{},reactionTimers:{},quoteTarget:null,call:null,callTimer:null,callIncomingTimer:null,callConnectTimer:null,callAutoHangTimer:null,callMissTimer:null,callGroupTimers:[],callMiniDrag:null,plusOpen:false,calYear:0,calMonth:0,calDay:null,diaryEmoji:null,diaryStatus:null,diaryText:'',diaryTimer:null,diaryNextAt:0,letterDraft:null,letterTo:null,letterView:'list',letterActiveId:null,letterTimers:{},letterQuoteExpanded:false,letterDraftExit:null,groupDraft:null,keepAliveExampleAt:0,keepAliveExampleDue:0,ownConvId:null,ownFilter:TEXT_MODULE,ownGroup:'默认',inspFilter:'global',inputCache:{},wordStatMonth:'',callLogPage:0};
 /* v139：iOS 上中文输入法组合期间点击按钮会让输入框先失焦并把未上屏文本清空，
    导致 group-add 等从 DOM 读到空值而判定「请输入名称」。这里在 input / compositionend
    阶段把弹窗输入框的值实时缓存，按钮读取时以缓存兜底，避免 iOS 上添加分组失败。 */
@@ -1758,12 +1775,14 @@ function pickCards(n,textOnly,convId){
   const keys=Object.keys(avail).filter(k=>avail[k]>0);
   keys.forEach(k=>{avail[k]+=free*(avail[k]/taken||0);});
   const total=keys.reduce((a,k)=>a+avail[k],0)||100;
+  /* v174：字卡库内卡片 id 集合，仅这些卡计入「字卡使用频率」；灵感/拼字不属于字卡库 */
+  const cardIds=new Set(parts.cards.map(c=>c.id));
   const usedPub=new Set(),usedOwn=new Set(),usedInsp=new Set(),usedInspPublic=new Set(),usedRandom=new Set(),out=[];
-  const takeFrom=(list,used)=>{
+  const takeFrom=(list,used,isCard)=>{
     let left=[];for(let i=0;i<list.length;i++)if(!used.has(i))left.push(i);
     if(!left.length){left=list.map((_,i)=>i);} /* 池耗尽后允许复用，避免死循环 */
     const idx=left[Math.floor(Math.random()*left.length)];used.add(idx);
-    const p=list[idx];return{text:p.text||'',image:p.image||null};
+    const p=list[idx];return{text:p.text||'',image:p.image||null,cardId:(isCard&&p&&p.id)?p.id:null};
   };
   const takeSpell=()=>({text:spellText(),image:null});
   const pickByWeight=()=>{
@@ -1776,10 +1795,10 @@ function pickCards(n,textOnly,convId){
     const src=pickByWeight();
     /* 只读诊断钩子：测试时可置 window.__pickTrace=[] 收集每次来源，产品默认不启用 */
     if(window.__pickTrace)window.__pickTrace.push(src);
-    if(src==='pub')out.push(takeFrom(publicCards,usedPub));
-    else if(src==='own')out.push(takeFrom(ownCards,usedOwn));
-    else if(src==='insp')out.push(takeFrom(inspItems,usedInsp));
-    else if(src==='inspPublic')out.push(takeFrom(publicInspItems,usedInspPublic));
+    if(src==='pub')out.push(takeFrom(publicCards,usedPub,true));
+    else if(src==='own')out.push(takeFrom(ownCards,usedOwn,true));
+    else if(src==='insp')out.push(takeFrom(inspItems,usedInsp,false));
+    else if(src==='inspPublic')out.push(takeFrom(publicInspItems,usedInspPublic,false));
     else if(src==='spell')out.push(takeSpell());
     else{
       /* 完全随机：所有可见字卡/灵感条目 + 一条拼字结果按条目等概率 */
@@ -1788,7 +1807,7 @@ function pickCards(n,textOnly,convId){
       const totalItems=pool.length+(spell?1:0);
       if(!totalItems){out.push({text:'…',image:null});continue;}
       const k=Math.floor(Math.random()*totalItems);
-      if(k<pool.length){const i=pool[k];usedRandom.add(i);const p=randomItems[i];out.push({text:p.text||'',image:p.image||null});}
+      if(k<pool.length){const i=pool[k];usedRandom.add(i);const p=randomItems[i];out.push({text:p.text||'',image:p.image||null,cardId:(cardIds.has(p.id)?p.id:null)});}
       else out.push(takeSpell());
     }
   }
@@ -1828,7 +1847,21 @@ function pickSticker(convId){
   const list=stickerPool(convId);
   if(!list.length)return null;
   const c=list[Math.floor(Math.random()*list.length)];
-  return {text:c.text||'表情包',image:c.image||null};
+  return {text:c.text||'表情包',image:c.image||null,cardId:c.id||null};
+}
+/* v174：字卡使用计数。role='me' 用户手动使用，role='other' 系统回复抽中；按自然月归档。 */
+function recordCardUsage(cardId,role){
+  if(!cardId)return;
+  const card=state.cards.find(c=>c.id===cardId);
+  if(!card)return; /* 只统计字卡库现存条目，删除的历史卡不再计入 */
+  const d=new Date();
+  const ym=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');
+  if(!state.cardUsage)state.cardUsage={};
+  const m=state.cardUsage[ym]||(state.cardUsage[ym]={});
+  const text=String(card.text||(card.image?'[表情包]':'')).slice(0,80)||'[字卡]';
+  const e=m[cardId]||(m[cardId]={text:text,me:0,other:0});
+  e.text=text;
+  if(role==='me')e.me=(e.me||0)+1;else e.other=(e.other||0)+1;
 }
 /* v162：文字内容组合。拍一拍与表情包已各自独立按 8%/20% 在 finishReply 中作为单独消息发送，
    不占文字条数、不受来源权重影响，故这里只按连句档位产出 n 条纯文字。 */
@@ -2163,7 +2196,25 @@ function notifyPermissionRow(){
 function callPeer(){
   const conv=convById((ui.call&&ui.call.convId)||ui.convId)||activeConv();
   const c=state.config;
+  /* v174：群通话显示当前在通话中的成员（默认主叫/首位），身份实时跟随联系人；单聊保持群名/头像逻辑 */
+  if(conv&&conv.type==='group'&&ui.call&&Array.isArray(ui.call.members)){
+    const main=ui.call.members.find(m=>m.status==='active')||ui.call.members[0];
+    if(main){
+      const idm=memberIdentity(conv,(conv.members||[]).find(x=>x.id===main.memberId));
+      return {name:idm.name,avatar:idm.avatar,color:idm.color};
+    }
+  }
   return {name:(conv&&conv.name)||c.otherName||'对方',avatar:(conv&&conv.avatar)||c.otherAvatar||null,color:(conv&&conv.color)||'#8c8c8c'};
+}
+/* v174：群通话成员展示列表（含实时身份与退出状态） */
+function callGroupMembers(){
+  if(!ui.call||!ui.call.group||!Array.isArray(ui.call.members))return [];
+  const conv=convById(ui.call.convId)||activeConv();
+  if(!conv)return [];
+  return ui.call.members.map(m=>{
+    const idm=memberIdentity(conv,(conv.members||[]).find(x=>x.id===m.memberId));
+    return {memberId:m.memberId,name:idm.name,avatar:idm.avatar,color:idm.color,status:m.status,leftReason:m.leftReason||''};
+  });
 }
 function callElapsed(){
   if(!ui.call)return '00:00';
@@ -2211,17 +2262,103 @@ function renderCall(){
   root.classList.remove('mini');
   const waiting=ui.call.status!=='connected';
   const label=ui.call.status==='connected'?(mode==='video'?'视频通话中':'语音通话中'):(ui.call.role==='incoming'?'来电':'正在呼叫');
+  /* v174：群通话展示所有参与成员（头像+昵称+退出状态），本人单独一格 */
+  const gm=callGroupMembers();
+  const conv=convById(ui.call.convId)||activeConv();
+  const me=conv?selfIdentity(conv):{name:'我',avatar:null};
+  let center;
+  if(ui.call.group&&gm.length){
+    const cards=gm.map(m=>'<div class="call-member'+(m.status==='left'?' left':'')+'">'+
+      avatarHTML(m.avatar,m.name,m.color,64)+
+      '<span class="call-member-name">'+esc(m.name)+'</span>'+
+      (m.status==='left'?'<span class="call-member-left">已退出</span>':'')+'</div>').join('');
+    const selfCard='<div class="call-member self">'+avatarHTML(me.avatar,me.name,'#9a9a9a',64)+
+      '<span class="call-member-name">'+esc(me.name)+'（我）</span></div>';
+    center='<div class="call-center group-call"><div class="call-group-title">'+esc(conv&&conv.name||'群通话')+'</div>'+
+      '<div class="call-member-grid">'+cards+selfCard+'</div>'+
+      '<div class="call-time'+(waiting?' waiting':'')+'" data-call-time>'+callElapsed()+'</div>'+
+      '<div class="call-note">仅通话界面展示，不会使用麦克风或摄像头</div></div>';
+  }else{
+    center='<div class="call-center">'+avatar+'<div class="call-peer">'+esc(peer.name)+'</div>'+
+      '<div class="call-time'+(waiting?' waiting':'')+'" data-call-time>'+callElapsed()+'</div>'+
+      '<div class="call-note">仅通话界面展示，不会使用麦克风或摄像头</div></div>';
+  }
   root.innerHTML='<div class="call-screen">'+
     '<div class="call-top"><span class="call-mode">'+ic(mode==='video'?'video':'phone',18)+'<span>'+label+'</span></span>'+
       '<button class="call-icon-btn" data-act="call-minimize" aria-label="缩小">'+ic('minimize',20)+'</button></div>'+
-    '<div class="call-center">'+avatar+'<div class="call-peer">'+esc(peer.name)+'</div>'+
-      '<div class="call-time'+(waiting?' waiting':'')+'" data-call-time>'+callElapsed()+'</div>'+
-      '<div class="call-note">仅通话界面展示，不会使用麦克风或摄像头</div></div>'+
+    center+
     '<div class="call-actions">'+
       '<button class="call-icon-btn ghost" data-act="call-switch-mini" aria-label="切换缩小样式">'+ic(ui.call.miniStyle==='vertical'?'mini-wide':'mini-vertical',20)+'</button>'+
       '<button class="call-hangup" data-act="call-hangup" aria-label="挂断">'+ic('phone-off',26)+'</button>'+
       '<span class="call-action-spacer"></span>'+
     '</div></div>';
+}
+/* ---------- v174：群通话成员调度（加入 / 退出，概率与全局通话完全一致） ---------- */
+function clearGroupCallTimers(){
+  (ui.callGroupTimers||[]).forEach(t=>{if(t)clearTimeout(t);});
+  ui.callGroupTimers=[];
+}
+/* 群成员加入：通话中，未参与成员按「全局来电周期」概率（1 分钟~5 小时随机）随机加入。
+   加入后写一条系统消息（群成员身份），只要还有未参与成员就继续排下一次。 */
+function scheduleGroupJoin(){
+  if(!ui.call||!ui.call.group||ui.call.status!=='connected')return;
+  const conv=convById(ui.call.convId);if(!conv||!conv.members||conv.members.length<2)return;
+  const joined=new Set(ui.call.members.map(m=>m.memberId));
+  const rest=conv.members.filter(m=>!joined.has(m.id));
+  if(!rest.length)return;
+  const wait=(1+Math.floor(Math.random()*300))*60*1000; /* 与全局来电周期完全一致 */
+  const timer=setTimeout(()=>{
+    ui.callGroupTimers=(ui.callGroupTimers||[]).filter(t=>t!==timer);
+    if(!ui.call||!ui.call.group||ui.call.status!=='connected')return;
+    const c2=convById(ui.call.convId);if(!c2)return;
+    const j2=new Set(ui.call.members.map(m=>m.memberId));
+    const avail=c2.members.filter(m=>!j2.has(m.id));
+    if(!avail.length)return;
+    const pick=avail[Math.floor(Math.random()*avail.length)];
+    const name=memberIdentity(c2,pick).name;
+    ui.call.members.push({memberId:pick.id,sourceId:pick.sourceId||null,joinedAt:Date.now(),status:'active',leftReason:''});
+    renderCall();
+    addCallNotice(name+' 加入了群通话',c2.id);
+    scheduleGroupJoin(); /* 继续排下一位 */
+    if(state.config.autoHangup)queueGroupMemberHangup(pick.id);
+  },wait);
+  (ui.callGroupTimers||(ui.callGroupTimers=[])).push(timer);
+}
+/* 单成员自动退出：与全局自动挂断一致，接通后 1~3 小时随机，原因取自同一组文案。 */
+function queueGroupMemberHangup(memberId){
+  if(!state.config.autoHangup||!ui.call||!ui.call.group||ui.call.status!=='connected')return;
+  const wait=(60+Math.floor(Math.random()*120))*60*1000; /* 与全局自动挂断完全一致 */
+  const timer=setTimeout(()=>{
+    ui.callGroupTimers=(ui.callGroupTimers||[]).filter(t=>t!==timer);
+    if(!ui.call||!ui.call.group||ui.call.status!=='connected')return;
+    groupMemberLeave(memberId);
+  },wait);
+  (ui.callGroupTimers||(ui.callGroupTimers=[])).push(timer);
+}
+function groupMemberLeave(memberId){
+  if(!ui.call||!ui.call.group)return;
+  const m=ui.call.members.find(x=>x.memberId===memberId&&x.status==='active');
+  if(!m)return;
+  const conv=convById(ui.call.convId);if(!conv)return;
+  const name=memberIdentity(conv,(conv.members||[]).find(x=>x.id===memberId)).name;
+  const reason=CALL_AUTO_HANGUP_REASONS[Math.floor(Math.random()*CALL_AUTO_HANGUP_REASONS.length)];
+  m.status='left';m.leftReason=reason;
+  renderCall();
+  addCallNotice(name+' '+reason,conv.id); /* 退出原因写入群对话 */
+  /* 只剩本人（所有成员退出）→ 结束通话 */
+  if(!ui.call.members.some(x=>x.status==='active')){
+    const convId=ui.call.convId;
+    stopCallRuntime();ui.call=null;clearGroupCallTimers();renderCall();refreshIncomingCall();
+    addCallNotice('群通话已结束',convId);
+    toast('群通话已结束');
+  }
+}
+/* 群通话接通后统一启动：加入调度 + 每位成员的独立退出调度 */
+function startGroupCallRuntime(){
+  if(!ui.call||!ui.call.group||ui.call.status!=='connected')return;
+  clearGroupCallTimers();
+  scheduleGroupJoin();
+  if(state.config.autoHangup)ui.call.members.forEach(m=>{if(m.status==='active')queueGroupMemberHangup(m.memberId);});
 }
 function startCallTick(){
   clearInterval(ui.callTimer);
@@ -2254,6 +2391,7 @@ function recordCallLog(){
 }
 function stopCallRuntime(){
   recordCallLog();
+  clearGroupCallTimers(); /* v174：群通话成员加入/退出定时器随通话终止一并清理 */
   clearInterval(ui.callTimer);ui.callTimer=null;
   clearTimeout(ui.callConnectTimer);ui.callConnectTimer=null;
   clearTimeout(ui.callAutoHangTimer);ui.callAutoHangTimer=null;
@@ -2266,6 +2404,8 @@ function clearCallAutoHangup(){
 }
 function scheduleCallAutoHangup(){
   clearCallAutoHangup();
+  /* v174：群通话的自动挂断按成员逐个随机退出（startGroupCallRuntime），不走整通一次性挂断 */
+  if(ui.call&&ui.call.group)return;
   if(!state.config.autoHangup||!ui.call||ui.call.status!=='connected')return;
   /* 开启后只随机决定挂断时刻，不设置任何概率或人为干预：接通后 1~3 小时内随机挂断 */
   const wait=(60+Math.floor(Math.random()*120))*60*1000;
@@ -2278,6 +2418,7 @@ function scheduleCallAutoHangup(){
 }
 function reconcileAutoHangup(){
   if(!ui.call||ui.call.status!=='connected'||!state.config.autoHangup)return;
+  if(ui.call.group)return; /* v174：群通话按成员独立退出，不做整通兜底 */
   if(ui.call.autoHangupAt&&Date.now()>=ui.call.autoHangupAt){
     clearCallAutoHangup();systemHangupCall();
   }
@@ -2300,7 +2441,11 @@ function addCallMessage(text){
 function beginCall(mode,role){
   const conv=activeConv();if(!conv){toast('请先打开对话');return;}
   closeModal();stopCallRuntime();
-  ui.call={mode:mode,status:role==='incoming'?'ringing':'calling',role:role,convId:conv.id,startedAt:Date.now(),connectedAt:0,autoHangupAt:0,mini:false,miniStyle:'vertical',miniX:0,miniY:0};
+  const group=conv.type==='group';
+  /* v174：群通话初始成员=随机一位（群内其他成员通话中按全局概率陆续加入） */
+  const first=group?randomMember(conv):null;
+  const members=group&&first?[{memberId:first.id,sourceId:first.sourceId||null,joinedAt:Date.now(),status:'active',leftReason:''}]:[];
+  ui.call={mode:mode,status:role==='incoming'?'ringing':'calling',role:role,convId:conv.id,group:group,members:members,startedAt:Date.now(),connectedAt:0,autoHangupAt:0,mini:false,miniStyle:'vertical',miniX:0,miniY:0};
   pauseIncomingCall(); /* 通话建立，暂停来电周期 */
   ui.screen='chat';ui.convId=conv.id;
   renderScreen('chat');renderCall();startCallTick();
@@ -2330,6 +2475,7 @@ function connectCall(){
   /* 来电从接听开始计时；主动拨打从拨号界面出现就开始计时 */
   if(ui.call.role==='incoming')ui.call.startedAt=Date.now();
   renderCall();startCallTick();scheduleCallAutoHangup();
+  if(ui.call.group)startGroupCallRuntime(); /* v174：群通话启动成员加入/退出调度 */
   toast(ui.call.mode==='video'?'视频已接通':'语音已接通');
 }
 function hangupCall(){
@@ -2356,9 +2502,14 @@ function openIncomingCall(mode){
   if(ui.call)return;
   const conv=activeConv();if(!conv)return;
   const c=state.config;
-  const me=selfIdentity(conv).name,peer=(conv&&conv.name)||c.otherName||'对方';
+  const group=conv.type==='group';
+  /* v174：群来电随机选一位群成员作为主叫，身份实时跟随联系人；单聊沿用联系人昵称 */
+  const caller=group?randomMember(conv):null;
+  const callerId=caller?memberIdentity(conv,caller).name:null;
+  const me=selfIdentity(conv).name,peer=group?(callerId||'群成员'):((conv&&conv.name)||c.otherName||'对方');
+  const members=group&&caller?[{memberId:caller.id,sourceId:caller.sourceId||null,joinedAt:Date.now(),status:'active',leftReason:''}]:[];
   stopCallRuntime();
-  ui.call={mode:mode||(Math.random()<0.5?'voice':'video'),status:'ringing',role:'incoming',convId:conv.id,startedAt:Date.now(),connectedAt:0,autoHangupAt:0,mini:false,miniStyle:'vertical',miniX:0,miniY:0};
+  ui.call={mode:mode||(Math.random()<0.5?'voice':'video'),status:'ringing',role:'incoming',convId:conv.id,group:group,members:members,startedAt:Date.now(),connectedAt:0,autoHangupAt:0,mini:false,miniStyle:'vertical',miniX:0,miniY:0};
   pauseIncomingCall(); /* 来电建立，暂停来电周期 */
   renderCall();
   showModal('<div class="modal-card call-incoming">'+
@@ -2584,6 +2735,7 @@ function finishReply(force,convId,kind){
   const sticker=pickSticker(conv.id);
   if(sticker&&Math.random()*100<STICKER_REPLY_RATE){
     msgs.push({id:uid(),role:'other',text:sticker.text||'表情包',image:sticker.image,ts:Date.now(),read:false,memberId:senderId,quote:null});
+    /* v175：表情包不计入任何统计，不再记录使用 */
     saveState();bumpUnread(conv.id);renderIfActive();notify(sticker.text||'[表情包]',sender,conv);
   }
   const count=replyCount();
@@ -2603,6 +2755,7 @@ function finishReply(force,convId,kind){
     /* v169：每条消息落地前都刷新一次输入提示，避免中间某条落地后提示提前消失 */
     if(ui.convId===conv.id){ui.typing=true;ui.typingConv=conv.id;}
     msgs.push({id:uid(),role:'other',text:text,image:image,ts:Date.now(),memberId:sender?sender.id:null,quote:i===0?quote:null,quoteId:i===0?quoteId:null,read:false});
+    recordCardUsage(item.cardId,'other');
     saveState();bumpUnread(conv.id);renderIfActive();notify(text||'[表情包]',sender,conv);
   };
   /* 每一条内容都是一条独立消息依次发出；句数概率即消息条数，不在一条消息里拼接多张字卡 */
@@ -3897,19 +4050,18 @@ function parseBackupText(txt,expected){
 }
 /* 原「数据」页面整体并入设置页：作为若干 section 拼进设置页的滚动区，动作 id 全部保留，功能不变 */
 /* ------------------------------------------------- v163 统计：词汇频率 / 通话记录 */
-/* 中文停用词：统计「词汇」时剔除，避免的/了/我/你等虚词霸占前十；不影响原消息内容。 */
-const WORD_STOP=new Set(('的 了 是 在 我 你 他 她 它 我们 你们 他们 这 那 这个 那个 有 和 就 不 也 都 而 及 与 或 一个 一种 没有 不是 可以 可以吗 吗 呢 吧 啊 呀 哦 嗯 哈 呢 嘛 呗 啦 咯 么 什 怎么 什么 为什么 但是 因为 所以 如果 虽然 然后 还有 还是 或者 已经 曾经 正在 将要 现在 今天 明天 昨天 时候 知道 觉得 感觉 这个 那个 一下 一点 一些 这样 那样 这些 那些 自己 大家 我们 咱们 一个 一样 一直 一般 特别 真的 非常 好像 可能 应该 也许 大概 一定 必须 需要 想要 希望 喜欢 谢谢 好的 好吧 好的呀 嗯嗯 呵呵 哈哈 嘿嘿 呜呜 爱你 宝贝 老婆 老公 哥哥 妹妹 弟弟 姐姐 爸爸 妈妈').split(/\s+/).filter(Boolean));
-/* 中文分词：优先用浏览器原生 Intl.Segmenter（Chrome/Edge/Safari 新版本支持），
-   不支持时回退为「连续汉字按 2 字滑窗 + 连续英文数字整词」。返回词数组（已小写、去停用词）。 */
+/* v163 造词分词（v174 曾移除，v175 按用户要求恢复用于「我方」统计）：中文停用词剔除虚词。 */
+const WORD_STOP=new Set(('的 了 是 在 我 你 他 她 它 我们 你们 他们 这 那 这个 那个 有 和 就 不 也 都 而 及 与 或 一个 一种 没有 不是 可以 吗 呢 吧 啊 呀 哦 嗯 哈 嘛 呗 啦 咯 么 什 怎么 什么 为什么 但是 因为 所以 如果 虽然 然后 还有 还是 或者 已经 曾经 正在 将要 现在 今天 明天 昨天 时候 知道 觉得 感觉 一下 一点 一些 这样 那样 这些 那些 自己 大家 咱们 一样 一直 一般 特别 真的 非常 好像 可能 应该 也许 大概 一定 必须 需要 想要 希望 喜欢 谢谢 好的 好吧 嗯嗯 呵呵 哈哈 嘿嘿 呜呜 爱你 宝贝 老婆 老公 哥哥 妹妹 弟弟 姐姐 爸爸 妈妈').split(/\s+/).filter(Boolean));
+/* 中文分词：优先 Intl.Segmenter，回退 2 字滑窗；返回已去停用词的词数组。 */
 function segmentWords(text){
   const raw=String(text||'');
   const tokens=[];
   const addToken=w=>{
     w=String(w||'').toLowerCase().trim();
     if(!w)return;
-    if(/^[\u4e00-\u9fff]{1}$/.test(w))return; /* 单个汉字不计 */
-    if(/^[0-9]+$/.test(w))return;             /* 纯数字不计 */
-    if(/^[\s\p{P}\p{S}]+$/u.test(w))return;   /* 纯标点/符号不计 */
+    if(/^[\u4e00-\u9fff]{1}$/.test(w))return;
+    if(/^[0-9]+$/.test(w))return;
+    if(/^[\s\p{P}\p{S}]+$/u.test(w))return;
     if(WORD_STOP.has(w))return;
     tokens.push(w);
   };
@@ -3920,7 +4072,6 @@ function segmentWords(text){
       if(tokens.length)return tokens;
     }catch(e){/* 回退 */}
   }
-  /* 回退分词：英文/数字连续串整词，汉字串按 2 字滑窗 */
   const chunks=raw.match(/[a-zA-Z0-9]+|[\u4e00-\u9fff]+/g)||[];
   chunks.forEach(ch=>{
     if(/^[a-zA-Z0-9]+$/.test(ch))addToken(ch);
@@ -3929,34 +4080,49 @@ function segmentWords(text){
   });
   return tokens;
 }
-/* 从全部会话消息里按自然月统计双方各自的高频词（Top10）。
-   role='user' 归为「我方」，role='other' 归为「对方」；只统计纯文字消息，
-   排除 call-end/quiz/poke/ignored 等系统提示类，以及图片/语音消息。 */
+/* v175：我方=造词（用户发送文字分词，按自然月 Top10）；对方=字卡使用频率（系统抽中，按自然月 Top10）。
+   表情包完全不计入：我方跳过图片/表情包消息，对方跳过图片字卡及历史 [表情包] 记录。 */
 function wordStatsByMonth(){
   const months={};
-  const bump=(role,word,ym)=>{
-    const side=role==='user'?'me':'other';
-    const m=months[ym]||(months[ym]={me:{},other:{},meTotal:0,otherTotal:0});
-    m[side][word]=(m[side][word]||0)+1;
-    if(side==='me')m.meTotal++;else m.otherTotal++;
-  };
+  const ensure=ym=>months[ym]||(months[ym]={meWords:{},meTotal:0,otherList:[],otherTotal:0});
+  /* 我方：从用户发送的文字消息里分词造词 */
   (state.conversations||[]).forEach(conv=>{
     convMessages(conv).forEach(msg=>{
-      if(msg.type&&msg.type!=='quiz')return;   /* 系统提示/拍一拍/图片/语音不计；问卷文案计入 */
-      if(!msg.text||!String(msg.text).trim())return;
-      const d=new Date(Number(msg.ts)||0);
-      if(isNaN(d.getTime()))return;
+      if(msg.role!=='user')return;                       /* 只统计我方发送 */
+      if(msg.image)return;                               /* v175：表情包/图片消息不计 */
+      if(msg.type&&msg.type!=='quiz')return;             /* 系统提示/拍一拍/通话等不计 */
+      const raw=String(msg.text||'').trim();
+      if(!raw||raw==='表情包')return;                    /* 表情包占位文案不计 */
+      const d=new Date(Number(msg.ts)||0);if(isNaN(d.getTime()))return;
       const ym=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');
-      const words=segmentWords(String(msg.text));
-      if(!words.length)return;
-      words.forEach(w=>bump(msg.role,w,ym));
+      const m=ensure(ym);
+      segmentWords(raw).forEach(w=>{m.meWords[w]=(m.meWords[w]||0)+1;m.meTotal++;});
     });
+  });
+  /* 对方：字卡库真实使用记录，排除表情包卡 */
+  const usage=state.cardUsage||{};
+  Object.keys(usage).forEach(ym=>{
+    const bucket=usage[ym];if(!bucket)return;
+    const byText={};let total=0;
+    Object.keys(bucket).forEach(cid=>{
+      const e=bucket[cid];if(!e)return;
+      const card=state.cards.find(c=>c.id===cid);
+      if(card&&card.image)return;                        /* v175：表情包字卡不计 */
+      const text=String(e.text||'');
+      if(text==='[表情包]'||text==='表情包')return;      /* 历史表情包记录不计 */
+      const n=Math.max(0,Number(e.other)||0);if(!n)return;
+      if(!byText[text])byText[text]={word:text,count:0};
+      byText[text].count+=n;total+=n;
+    });
+    ensure(ym).otherList=Object.keys(byText).map(k=>byText[k]).sort((a,b)=>b.count-a.count||a.word.localeCompare(b.word)).slice(0,10);
+    ensure(ym).otherTotal=total;
   });
   const top=(map,total)=>Object.keys(map).map(w=>({word:w,count:map[w]})).sort((a,b)=>b.count-a.count||a.word.localeCompare(b.word)).slice(0,10).map(x=>Object.assign(x,{pct:total?+(x.count/total*100).toFixed(1):0}));
   const out={};
   Object.keys(months).forEach(ym=>{
-    const m=months[ym];
-    out[ym]={me:top(m.me,m.meTotal),other:top(m.other,m.otherTotal),meTotal:m.meTotal,otherTotal:m.otherTotal};
+    const m=months[ym],me=top(m.meWords,m.meTotal);
+    if(!me.length&&!m.otherList.length)return;
+    out[ym]={me:me,other:m.otherList.map(x=>Object.assign(x,{pct:m.otherTotal?+(x.count/m.otherTotal*100).toFixed(1):0})),meTotal:m.meTotal,otherTotal:m.otherTotal};
   });
   return out;
 }
@@ -3994,12 +4160,12 @@ function showCallLogModal(){
     '<div class="stat-list">'+body+'</div>'+
     '<div class="modal-actions"><button class="btn primary" data-act="modal-close">关闭</button></div></div>');
 }
-/* 词汇频率统计弹窗：自然月切换，分别展示我方/对方各自 Top10。 */
+/* v175：统计弹窗。我方=发送文字的造词 Top10，对方=字卡库使用频率 Top10；表情包不计入。 */
 function showWordStatModal(){
   const stats=wordStatsByMonth();
   const months=Object.keys(stats).sort().reverse();
   if(!months.length){
-    showModal('<div class="modal-card stat-modal"><h3>词汇频率统计</h3><div class="stat-empty">暂无文字消息，统计将在有聊天内容后生成</div><div class="modal-actions"><button class="btn primary" data-act="modal-close">关闭</button></div></div>');
+    showModal('<div class="modal-card stat-modal"><h3>词汇与字卡使用统计</h3><div class="stat-empty">暂无统计数据，发送消息或系统使用字卡后生成</div><div class="modal-actions"><button class="btn primary" data-act="modal-close">关闭</button></div></div>');
     return;
   }
   if(months.indexOf(ui.wordStatMonth)<0)ui.wordStatMonth=months[0];
@@ -4009,15 +4175,15 @@ function showWordStatModal(){
   const idx=months.indexOf(month);
   const nav='<div class="stat-month-nav"><button class="mini-btn" data-act="wordstat-month" data-val="'+months[Math.min(idx+1,months.length-1)]+'"'+(idx>=months.length-1?' disabled':'')+'>更早</button>'+
     '<span>'+label+'</span><button class="mini-btn" data-act="wordstat-month" data-val="'+months[Math.max(idx-1,0)]+'"'+(idx<=0?' disabled':'')+'>更新</button></div>';
-  const side=(title,total,list)=>{
+  const side=(title,total,list,unit,empty)=>{
     const max=list.length?list[0].count:1;
     const bars=list.map((x,i)=>'<div class="stat-word-row"><span class="stat-word-rank">'+(i+1)+'</span><span class="stat-word">'+esc(x.word)+'</span>'+
       '<span class="stat-word-bar"><i style="width:'+Math.max(3,x.count/max*100).toFixed(1)+'%"></i></span><span class="stat-word-count">'+x.count+'</span></div>').join('');
-    return '<div class="stat-side"><h4>'+title+' <small>'+total+' 词</small></h4>'+(bars||'<div class="stat-empty">本月无文字消息</div>')+'</div>';
+    return '<div class="stat-side"><h4>'+title+' <small>'+total+' '+unit+'</small></h4>'+(bars||'<div class="stat-empty">'+empty+'</div>')+'</div>';
   };
-  showModal('<div class="modal-card stat-modal stat-word-modal"><h3>词汇频率统计</h3>'+
-    nav+'<div class="stat-hint">按自然月统计双方文字消息中出现频率最高的前 10 个词汇</div>'+
-    '<div class="stat-sides">'+side('我方',data.meTotal,data.me)+side('对方',data.otherTotal,data.other)+'</div>'+
+  showModal('<div class="modal-card stat-modal stat-word-modal"><h3>词汇与字卡使用统计</h3>'+
+    nav+'<div class="stat-hint">我方：从你发送的文字中统计高频词（造词）；对方：系统回复抽中的字卡使用次数；表情包不计入</div>'+
+    '<div class="stat-sides">'+side('我方',data.meTotal,data.me,'词','本月无文字消息')+side('对方',data.otherTotal,data.other,'次','本月无字卡使用记录')+'</div>'+
     '<div class="modal-actions"><button class="btn primary" data-act="modal-close">关闭</button></div></div>');
 }
 
@@ -5162,6 +5328,7 @@ const ACTIONS={
     if(c.owner&&c.owner!==conv.id){toast('这是其他联系人的专属表情包');return;}
     const msg={id:uid(),role:'user',text:'表情包',image:c.image,ts:Date.now(),received:true,read:false,memberId:null,quote:null};
     convMessages(conv).push(msg);
+    /* v175：表情包不计入任何统计，不再记录我方使用 */
     maybeSystemReaction(msg.id,conv.id);
     /* 发送后滚到底部让新表情顶上来：renderChat() 无参→scrollBottom(null) 贴底；用 true 会保持旧位置导致消息不顶上去 */
     closeModal();saveState();renderChat();playSendSound();triggerReply(false,conv.id);
@@ -5875,6 +6042,21 @@ window.__rulesProbe={
   check:(convId)=>{const c=state.replyChecks&&state.replyChecks[convId||activeConv()&&activeConv().id];return c?{start:c.start,end:c.end,count:c.count,decided:!!c.decided,hit:!!c.hit,waiting:!!c.waiting}:null;},
   typingFor:(convId)=>typingVisibleFor(convId||activeConv()&&activeConv().id),
   msgCount:(convId)=>{const c=convById(convId||activeConv()&&activeConv().id);return c?convMessages(c).length:0;},
+  /* v174：字卡使用统计探针 */
+  usageStats:()=>wordStatsByMonth(),
+  usageRaw:()=>JSON.parse(JSON.stringify(state.cardUsage||{})),
+  recordCard:(id,role)=>recordCardUsage(id,role),
+  pickWithCard:(n,convId)=>pickCards(n,true,convId||activeConv()&&activeConv().id),
+  /* v174：群通话探针（确定性驱动，便于验证成员加入/退出/文案） */
+  callState:()=>ui.call?{convId:ui.call.convId,group:!!ui.call.group,status:ui.call.status,role:ui.call.role,mode:ui.call.mode,members:(ui.call.members||[]).map(m=>({memberId:m.memberId,status:m.status,leftReason:m.leftReason}))}:null,
+  callPeer:()=>callPeer(),
+  groupMembers:()=>callGroupMembers(),
+  callJoin:(memberId)=>{if(!ui.call||!ui.call.group)return 0;const conv=convById(ui.call.convId);const pick=memberId?(conv.members||[]).find(m=>m.id===memberId):(conv.members||[]).find(m=>!ui.call.members.some(x=>x.memberId===m.id));if(!pick||ui.call.members.some(x=>x.memberId===pick.id))return 0;ui.call.members.push({memberId:pick.id,sourceId:pick.sourceId||null,joinedAt:Date.now(),status:'active',leftReason:''});renderCall();addCallNotice(memberIdentity(conv,pick).name+' 加入了群通话',conv.id);return 1;},
+  callLeave:(memberId)=>{groupMemberLeave(memberId);return 1;},
+  callNoticeTexts:(convId)=>{const c=convById(convId);return c?convMessages(c).filter(m=>m.type==='call-end').map(m=>m.text):[];},
+  callJoinNamed:(memberId)=>{if(!ui.call||!ui.call.group)return 0;const conv=convById(ui.call.convId);const pick=(conv.members||[]).find(m=>m.id===memberId);if(!pick||ui.call.members.some(x=>x.memberId===pick.id))return 0;ui.call.members.push({memberId:pick.id,sourceId:pick.sourceId||null,joinedAt:Date.now(),status:'active',leftReason:''});renderCall();addCallNotice(memberIdentity(conv,pick).name+' 加入了群通话',conv.id);return 1;},
+  callBegin:(mode,role)=>{beginCall(mode||'voice',role||'outgoing');return 1;},
+  callConnect:()=>{connectCall();return 1;},
   /* v173：群成员身份解析探针，验证头像昵称实时跟随来源联系人 */
   memberId:(convId,memberId)=>{const c=convById(convId);return c?memberIdentity(c,groupMemberById(c,memberId)):null;},
   firstMember:(convId)=>{const c=convById(convId);return c?memberIdentity(c,(c.members||[])[0]):null;},
