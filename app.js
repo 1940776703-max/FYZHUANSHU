@@ -178,8 +178,12 @@ const stamp = ()=>{const d=new Date();return d.getFullYear()+String(d.getMonth()
 function getPath(o,p){return p.split('.').reduce((a,k)=>a==null?undefined:a[k],o);}
 function setPath(o,p,v){const k=p.split('.');let a=o;for(let i=0;i<k.length-1;i++)a=a[k[i]];a[k[k.length-1]]=v;}
 const STICKER_GROUP='表情包',EMOJI_GROUP='emoji',POKE_GROUP='拍一拍文案',POKE_RATE=8,STICKER_REPLY_RATE=20;
-const BURST_WINDOW_MS=8000;    /* v175：连发判定窗口 8 秒；群成员头像昵称跟随联系人；多成员群通话；我方造词/对方字卡频率统计，表情包不计入 */
-const BURST_REPLY_RATE=15;     /* 连发判定：8 秒窗口内多条消息时，每条按 15% 概率判定是否命中；全部未命中时兜底至少回一条 */
+const BURST_WINDOW_MS=8000;    /* v181：判定窗口 8 秒；群成员头像昵称跟随联系人；群成员独立 50% 同时回复；我方造词/对方字卡频率统计，表情包不计入；主动发送周期遇群聊直接跳过；发送消息增量渲染不卡顿 */
+const BURST_REPLY_RATE=15;     /* 单聊：8 秒窗口内多条消息时，每条按 15% 概率判定；全部未命中时兜底至少回一条 */
+const GROUP_MEMBER_REPLY_RATE=50; /* v178 群聊：每条用户消息到达时，每位成员各自独立 50% 判定是否回复（不再等 8 秒窗口） */
+const GROUP_REPLY_GAP_MIN_MS=1200,GROUP_REPLY_GAP_MAX_MS=2500; /* v177 群聊多位成员同时回复：消息依次落地的短间隔 */
+/* v176 群聊跨轮联系人互回：一条群消息落地后，其余每人对这条消息各 5% 判定，命中仅回一句、字卡库抽选、引用该条；最多两层链式 */
+const PEER_REPLY_RATE=5,PEER_REPLY_MAX_DEPTH=2;
 const JOIN_MODE_OFF='off',JOIN_MODE_1_3='1-3',JOIN_MODE_2_4='2-4';
 const DEFAULT_WORDS=['嗯','好','哈哈','知道了','稍等','可以','好的','收到','是的','不是','谢谢','对不起','没关系','在吗','来了','马上','明白了','辛苦了','不错','加油'];
 /* 拼字默认词库：用户可自行添加、修改、删除，数量不限。
@@ -504,7 +508,8 @@ function normalizeMessages(list){
     const reactions=normalizeReactions(m);
     const image=safeImageSrc(m.image),audio=safeMediaSrc(m.audio);
     if(!m.text&&!image&&!audio)return null;
-    return {id:m.id||uid(),role:m.role==='user'?'user':'other',text:String(m.text||(audio?'语音消息':(image?'表情包':''))),ts:Number(m.ts)||Date.now(),received:m.received!==false,read:!!m.read,memberId:m.memberId||null,quote:m.quote?String(m.quote):null,quoteId:typeof m.quoteId==='string'&&m.quoteId?m.quoteId:null,type:(m.type==='poke'||m.type==='ignored'||m.type==='quiz'||m.type==='photo'||m.type==='call-end')?m.type:null,image:image,audio:audio,duration:Number(m.duration)||0,reaction:reactions[0]||null,reactions:reactions,quizId:typeof m.quizId==='string'?m.quizId:null,quiz:m.quiz&&typeof m.quiz==='object'?{title:String(m.quiz.title||''),type:m.quiz.type==='multiple'?'multiple':'single',options:Array.isArray(m.quiz.options)?m.quiz.options.map(o=>String(o)):[],status:m.quiz.status==='answered'?'answered':'waiting',answers:Array.isArray(m.quiz.answers)?m.quiz.answers.map(n=>Number(n)||0):[],memberId:typeof m.quiz.memberId==='string'&&m.quiz.memberId?m.quiz.memberId:null,answerMemberId:typeof m.quiz.answerMemberId==='string'&&m.quiz.answerMemberId?m.quiz.answerMemberId:null,at:Number(m.quiz.at)||0,answeredAt:Number(m.quiz.answeredAt)||(m.quiz.status==='answered'&&Number(m.quiz.at)>0?Number(m.quiz.at):0)}:null};
+    return {id:m.id||uid(),role:m.role==='user'?'user':'other',text:String(m.text||(audio?'语音消息':(image?'表情包':''))),ts:Number(m.ts)||Date.now(),received:m.received!==false,read:!!m.read,memberId:m.memberId||null,quote:m.quote?String(m.quote):null,quoteId:typeof m.quoteId==='string'&&m.quoteId?m.quoteId:null,type:(m.type==='poke'||m.type==='ignored'||m.type==='quiz'||m.type==='photo'||m.type==='call-end')?m.type:null,image:image,audio:audio,duration:Number(m.duration)||0,reaction:reactions[0]||null,reactions:reactions,quizId:typeof m.quizId==='string'?m.quizId:null,quiz:m.quiz&&typeof m.quiz==='object'?{title:String(m.quiz.title||''),type:m.quiz.type==='multiple'?'multiple':'single',options:Array.isArray(m.quiz.options)?m.quiz.options.map(o=>String(o)):[],status:m.quiz.status==='answered'?'answered':'waiting',answers:Array.isArray(m.quiz.answers)?m.quiz.answers.map(n=>Number(n)||0):[],memberId:typeof m.quiz.memberId==='string'&&m.quiz.memberId?m.quiz.memberId:null,answerMemberId:typeof m.quiz.answerMemberId==='string'&&m.quiz.answerMemberId?m.quiz.answerMemberId:null,at:Number(m.quiz.at)||0,answeredAt:Number(m.quiz.answeredAt)||(m.quiz.status==='answered'&&Number(m.quiz.at)>0?Number(m.quiz.at):0)}:null,
+      peerReply:!!m.peerReply,peerDepth:Math.min(PEER_REPLY_MAX_DEPTH,Math.max(0,Number(m.peerDepth)||0)),groupReply:!!m.groupReply};
   }).filter(Boolean);
 }
 function normalizeMembers(list){
@@ -690,9 +695,21 @@ function normalize(s){
   out.pendingReplies={};
   const pushPending=(cid,p)=>{
     if(!out.conversations.some(c=>c.id===cid)||!(Number(p.at)>0))return;
-    (out.pendingReplies[cid]||(out.pendingReplies[cid]=[])).push({
-      id:String(p.id||uid()),at:Number(p.at),force:!!p.force,kind:p.kind==='cycle'?'cycle':'normal'
-    });
+    const kind=p.kind==='cycle'?'cycle':(p.kind==='peer'?'peer':(p.kind==='group'?'group':'normal'));
+    /* v179：群聊不参与主动发送周期，旧存档里残留的群聊周期排队不再补发 */
+    const targetConv=out.conversations.find(c=>c.id===cid);
+    if(kind==='cycle'&&targetConv&&targetConv.type==='group')return;
+    const item={id:String(p.id||uid()),at:Number(p.at),force:!!p.force,kind:kind};
+    if(kind==='peer'&&p.meta&&typeof p.meta==='object')item.meta={
+      speakerId:String(p.meta.speakerId||''),quoteId:typeof p.meta.quoteId==='string'?p.meta.quoteId:null,
+      quote:typeof p.meta.quote==='string'?p.meta.quote:null,depth:Math.min(PEER_REPLY_MAX_DEPTH,Math.max(1,Number(p.meta.depth)||1)),
+      text:String(p.meta.text||'')
+    };
+    /* v177：群聊多位成员同时回复的命中成员列表，刷新/回前台后仍需按这些成员落地 */
+    if(kind==='group'&&p.meta&&typeof p.meta==='object'&&Array.isArray(p.meta.speakerIds)){
+      item.meta={speakerIds:p.meta.speakerIds.filter(x=>typeof x==='string'&&x).slice(0,50)};
+    }
+    (out.pendingReplies[cid]||(out.pendingReplies[cid]=[])).push(item);
   };
   if(s.pendingReplies&&typeof s.pendingReplies==='object'){
     Object.keys(s.pendingReplies).forEach(cid=>{
@@ -913,11 +930,9 @@ function flushSave(){
   clearTimeout(saveTimer);
   let json;
   try{
-    const snapshot=persistableState();
-    snapshot.savedAt=Date.now();
-    json=JSON.stringify(snapshot);
-    /* 运行时状态也同步时间戳，避免下次 flush 前被判定为旧数据 */
-    state.savedAt=snapshot.savedAt;
+    /* v181：state 本身就是纯数据，直接序列化即可；原来先 clone 再 stringify 会多做一次全量 JSON 往返 */
+    state.savedAt=Date.now();
+    json=JSON.stringify(state);
   }catch(e){return;}
   /* 双写兜底：IndexedDB 为主，localStorage 同步镜像；任一失败不影响另一处，避免单点写入失败导致数据丢失 */
   try{
@@ -928,7 +943,7 @@ function flushSave(){
 function saveState(){clearTimeout(saveTimer);saveTimer=setTimeout(flushSave,100);}
 
 /* ----------------------------------------------------------- small pieces */
-const ui={screen:'conversations',convId:null,draft:'',draftConv:null,draftComposing:false,typing:false,typingConv:null,typingText:'正在输入',peek:new Set(),locatedId:null,selected:new Set(),filter:TEXT_MODULE,cardGroup:'全部',query:'',moveTargets:[],pendingConfirm:null,replyTimers:{},replyBatch:{},userMsgTick:{},replyCheckTimers:{},proTimer:null,nextProactiveAt:0,keepAliveTimer:null,wakeLock:null,wakeLockGen:0,toastTimer:null,recording:null,voiceAudio:null,voicePlayingId:null,profileTarget:null,contactDraft:null,editingContactId:null,chatFrom:null,longPressAt:0,lastPokeTap:0,cardImages:[],cssDraft:null,quizDraft:null,quizTimers:{},reactionTimers:{},quoteTarget:null,call:null,callTimer:null,callIncomingTimer:null,callConnectTimer:null,callAutoHangTimer:null,callMissTimer:null,callGroupTimers:[],callMiniDrag:null,plusOpen:false,calYear:0,calMonth:0,calDay:null,diaryEmoji:null,diaryStatus:null,diaryText:'',diaryTimer:null,diaryNextAt:0,letterDraft:null,letterTo:null,letterView:'list',letterActiveId:null,letterTimers:{},letterQuoteExpanded:false,letterDraftExit:null,groupDraft:null,keepAliveExampleAt:0,keepAliveExampleDue:0,ownConvId:null,ownFilter:TEXT_MODULE,ownGroup:'默认',inspFilter:'global',inputCache:{},wordStatMonth:'',callLogPage:0};
+const ui={screen:'conversations',convId:null,draft:'',draftConv:null,draftComposing:false,typing:false,typingConv:null,typingText:'正在输入',peek:new Set(),locatedId:null,selected:new Set(),filter:TEXT_MODULE,cardGroup:'全部',query:'',moveTargets:[],pendingConfirm:null,replyTimers:{},replyBatch:{},userMsgTick:{},replyCheckTimers:{},proTimer:null,nextProactiveAt:0,keepAliveTimer:null,wakeLock:null,wakeLockGen:0,toastTimer:null,recording:null,voiceAudio:null,voicePlayingId:null,profileTarget:null,contactDraft:null,editingContactId:null,chatFrom:null,longPressAt:0,lastPokeTap:0,cardImages:[],cssDraft:null,quizDraft:null,quizTimers:{},reactionTimers:{},quoteTarget:null,call:null,callTimer:null,callIncomingTimer:null,callConnectTimer:null,callAutoHangTimer:null,callMissTimer:null,callGroupTimers:[],callMiniDrag:null,plusOpen:false,calYear:0,calMonth:0,calDay:null,diaryEmoji:null,diaryStatus:null,diaryText:'',diaryTimer:null,diaryNextAt:0,letterDraft:null,letterTo:null,letterView:'list',letterActiveId:null,letterTimers:{},letterQuoteExpanded:false,letterDraftExit:null,groupDraft:null,keepAliveExampleAt:0,keepAliveExampleDue:0,ownConvId:null,ownFilter:TEXT_MODULE,ownGroup:'默认',inspFilter:'global',inputCache:{},wordStatMonth:'',callLogPage:0,typingSpeakers:{},peerReplyTimers:{}};
 /* v139：iOS 上中文输入法组合期间点击按钮会让输入框先失焦并把未上屏文本清空，
    导致 group-add 等从 DOM 读到空值而判定「请输入名称」。这里在 input / compositionend
    阶段把弹窗输入框的值实时缓存，按钮读取时以缓存兜底，避免 iOS 上添加分组失败。 */
@@ -1401,8 +1416,10 @@ function applyAppearance(){
   ['--accent','--fs','--font-base','--font-bubble'].forEach(k=>root.removeProperty(k));
   let st=$('#custom-style');
   if(!st){st=document.createElement('style');st.id='custom-style';document.head.appendChild(st);}
-  /* 气泡代码只编译到聊天区；预览使用同一编译函数，仅作用域不同 */
-  st.textContent=compileBubbleCSS(c.bubbleCSS,'.chat-canvas');
+  /* 气泡代码只编译到聊天区；预览使用同一编译函数，仅作用域不同。
+     v181：内容未变时不重写 style 节点，避免每次渲染触发整棵消息树的样式重算 */
+  const bubbleCSS=compileBubbleCSS(c.bubbleCSS,'.chat-canvas');
+  if(st.textContent!==bubbleCSS)st.textContent=bubbleCSS;
   /* 有自定义代码时给消息节点确定宽度的布局上下文，max-width:80% 才不会收缩成竖排 */
   document.documentElement.classList.toggle('custom-bubble',!!String(c.bubbleCSS||'').trim());
   /* v140：聊天背景按会话独立，由 applyChatBackground 统一处理 */
@@ -1564,7 +1581,7 @@ function finalizeVoice(r){
       convMessages(conv).push(msg);
       maybeSystemReaction(msg.id,conv.id);
       const draftEl=$('#draft');if(draftEl){draftEl.value='';if(!ui.draftComposing)autoGrow(draftEl);}
-      ui.draft='';ui.draftConv=conv.id;saveState();playSendSound();triggerReply(false,conv.id);renderChat();
+      ui.draft='';ui.draftConv=conv.id;saveState();playSendSound();triggerReply(false,conv.id);renderChat(false,msg);
       const d=$('#draft');if(d)try{d.focus();}catch(e){}
     };
     reader.onerror=()=>toast('录音失败');
@@ -2552,10 +2569,43 @@ function refreshIncomingCall(){
    输入提示就必须保持显示——每一条消息落地前都能看到，而不是只有第一条有。 */
 function typingVisibleFor(convId){
   if(!convId)return false;
+  if((state.pendingReplies&&state.pendingReplies[convId]||[]).some(p=>p&&p.kind==='peer')) {
+    if(Object.keys(ui.typingSpeakers[convId]||{}).length)return true;
+  }
   return !!((state.pendingReplies&&state.pendingReplies[convId]||[]).length)
       || !!((ui.replyBatch&&ui.replyBatch[convId]||[]).length)
       || !!(ui.typing&&ui.typingConv===convId);
 }
+/* v176：正在输入的群成员集合（同一会话可多人并列显示）。
+   memberId -> 计数，支持多条并发时同一成员多次占位。 */
+function addTypingSpeaker(convId,memberId){
+  if(!convId||!memberId)return;
+  const m=ui.typingSpeakers[convId]||(ui.typingSpeakers[convId]={});
+  m[memberId]=(m[memberId]||0)+1;
+  updateTyping();
+}
+/* v177：恢复场景只补齐占位，不重复累加（避免刷新/回前台后残留幽灵发言人） */
+function ensureTypingSpeaker(convId,memberId){
+  if(!convId||!memberId)return;
+  const m=ui.typingSpeakers[convId]||(ui.typingSpeakers[convId]={});
+  if(!m[memberId])m[memberId]=1;
+  updateTyping();
+}
+function ensurePendingTypingSpeakers(convId){
+  const list=state.pendingReplies&&state.pendingReplies[convId]||[];
+  list.forEach(p=>{
+    if(!p||!p.meta)return;
+    if(p.kind==='peer'&&p.meta.speakerId)ensureTypingSpeaker(convId,p.meta.speakerId);
+    if(p.kind==='group'&&Array.isArray(p.meta.speakerIds))p.meta.speakerIds.forEach(id=>ensureTypingSpeaker(convId,id));
+  });
+}
+function removeTypingSpeaker(convId,memberId){
+  const m=ui.typingSpeakers&&ui.typingSpeakers[convId];if(!m||!m[memberId])return;
+  m[memberId]--;if(m[memberId]<=0)delete m[memberId];
+  if(!Object.keys(m).length)delete ui.typingSpeakers[convId];
+  updateTyping();
+}
+function clearTypingSpeakers(convId){delete ui.typingSpeakers[convId];updateTyping();}
 /* v169：上一轮回复尚未全部落地（排队未到点，或批次内还有消息没发出） */
 function replyRoundBusy(convId){
   if(!convId)return false;
@@ -2567,21 +2617,42 @@ function updateTyping(){
   const conv=activeConv();
   bar.hidden=!conv||!typingVisibleFor(conv.id);
   const sp=bar.querySelector('.typing-text');if(sp)sp.textContent=ui.typingText||'正在输入';
+  /* v176：群聊正在输入同步正在发言的成员；多人同时发言则全部显示，单聊保持原样 */
+  const avatars=bar.querySelector('.typing-avatars');if(!avatars)return;
+  const speakers=(conv&&conv.type==='group')?Object.keys(ui.typingSpeakers[conv.id]||{}):[];
+  if(speakers.length){
+    avatars.innerHTML=speakers.map(id=>{
+      const idm=resolveMember(conv,groupMemberById(conv,id));
+      return avatarHTML(idm.avatar,idm.name,idm.color,22);
+    }).join('');
+    avatars.hidden=false;
+    const single=bar.querySelector('.typing-avatar-single');if(single)single.hidden=true;
+  }else{
+    avatars.innerHTML='';avatars.hidden=true;
+    const single=bar.querySelector('.typing-avatar-single');if(single)single.hidden=false;
+  }
 }
-/* v164 消息回复判定（替换 v162 的"每条各自判定"）：
+/* v164 消息回复判定（替换 v162 的"每条各自判定"；v177 群聊改为每位成员独立 50%）：
    用户发言先开启/加入一个 8 秒检测窗，窗内只累计消息、不做判定；
-   窗口结束时统一判定一次：窗内仅 1 条 → 100% 回复；超过 1 条 → 每条按 BURST_REPLY_RATE(15%) 判定，若整批都未命中则兜底至少判定一条回复。
+   单聊：窗内仅 1 条 → 100% 回复；超过 1 条 → 每条按 BURST_REPLY_RATE(15%) 判定，若整批都未命中则兜底至少判定一条回复。
+   群聊：窗内每位成员各自独立 50% 判定，命中者一起回复；全部未命中则本轮不回。
    判定后该窗口锁定，等用户下一次主动消息再开启新检测窗。
    命中才入队，并在用户设定的最短—最长时间内落地；未命中则本批不回复、不显示正在输入。
    force（主动发送/手动让对方说话）不参与窗口判定，始终回复。
    排队仍按联系人 convId 隔离、互不打断，刷新/回前台后各自补发。
    kind: 'normal'=消息触发；'manual'=主动发送/手动。 */
-function enqueueReply(conv,force,kind,delay){
+function enqueueReply(conv,force,kind,delay,meta){
   const item={id:uid(),at:Date.now()+delay,force:!!force,kind:kind||'normal'};
+  if(meta)item.meta=meta;
   if(!state.pendingReplies)state.pendingReplies={};
   (state.pendingReplies[conv.id]||(state.pendingReplies[conv.id]=[])).push(item);
   /* 立即写盘：等待期间被刷新/关闭/回收时，这位联系人的每条排队回复仍按各自时间补发 */
   flushSave();
+  if(item.kind==='peer'&&item.meta&&item.meta.speakerId)addTypingSpeaker(conv.id,item.meta.speakerId);
+  /* v177：群聊命中的成员在排队瞬间就一起进入正在输入，直到各自消息落地 */
+  if(item.kind==='group'&&item.meta&&Array.isArray(item.meta.speakerIds)){
+    item.meta.speakerIds.forEach(id=>addTypingSpeaker(conv.id,id));
+  }
   const timers=ui.replyTimers[conv.id]||(ui.replyTimers[conv.id]={});
   const timer=setTimeout(()=>{
     if(timers[item.id]===timer)delete timers[item.id];
@@ -2591,7 +2662,7 @@ function enqueueReply(conv,force,kind,delay){
     if(idx<0)return;
     q.splice(idx,1);if(!q.length)delete state.pendingReplies[conv.id];
     flushSave();
-    finishReply(!!item.force,conv.id,item.kind);
+    finishReply(!!item.force,conv.id,item.kind,item.meta);
   },delay);
   timers[item.id]=timer;
 }
@@ -2644,8 +2715,27 @@ function scheduleReplyCheckTimer(convId,delay){
   clearTimeout(ui.replyCheckTimers[convId]);
   ui.replyCheckTimers[convId]=setTimeout(()=>decideReplyCheck(convId),delay);
 }
-/* 窗口结束：统一判定一次，并把窗口锁定为已判定，等用户下一条主动消息再开新窗。 */
-function decideReplyCheck(convId){
+/* v178 群聊：每条用户消息到达时立即判定——每位成员各自独立 50% 决定是否回复。
+   命中者一起进入正在输入，各回一条字卡内容；全部未命中则本条不回。
+   多条用户消息各自独立判定、各自的回复组可同时排队落地（同一成员计数占位，输入头像不重复）。 */
+function decideGroupMessageReplies(conv,rateOverride,forcedIds){
+  if(!conv||conv.type!=='group')return 0;
+  const members=(conv.members||[]).filter(m=>m&&m.id);
+  const rate=(typeof rateOverride==='number')?rateOverride:GROUP_MEMBER_REPLY_RATE;
+  const hits=Array.isArray(forcedIds)
+    ?members.filter(m=>forcedIds.indexOf(m.id)>=0)
+    :members.filter(()=>Math.random()*100<rate);
+  if(!hits.length)return 0;
+  const ids=hits.map(m=>m.id);
+  ui.typingText=state.config.typingText||'正在输入';
+  if(ui.convId===conv.id){ui.typing=true;ui.typingConv=conv.id;updateTyping();}
+  enqueueReply(conv,false,'group',replyDelay(),{speakerIds:ids});
+  return ids.length;
+}
+/* 窗口结束：单聊统一判定一次并锁定，等用户下一条主动消息再开新窗。
+   v178：群聊不再使用 8 秒窗口；旧存档残留的群聊检测窗到达时只关闭、不补发回复。
+   单聊仍沿用 8 秒窗口 + 15% 逐条判定 + 多条兜底。 */
+function decideReplyCheck(convId,groupRateOverride,forcedGroupIds){
   ui.replyCheckTimers=ui.replyCheckTimers||{};
   clearTimeout(ui.replyCheckTimers[convId]);delete ui.replyCheckTimers[convId];
   const ck=state.replyChecks&&state.replyChecks[convId];
@@ -2653,6 +2743,12 @@ function decideReplyCheck(convId){
   ck.decided=true;
   const conv=convById(convId);
   if(!conv){flushSave();return;}
+  if(conv.type==='group'){
+    /* v178：群聊已改为逐条立即判定，这里只清理旧版残留窗口，避免刷新后多回一轮 */
+    ck.hit=false;ck.naturalHit=false;ck.groupSpeakers=[];
+    flushSave();
+    return;
+  }
   /* v165：多条消息先逐条按 15% 判定；若整批都未命中，兜底至少判定一条回复 */
   const n=Number(ck.count)||0;
   let naturalHit=n<=1;
@@ -2675,7 +2771,11 @@ function triggerReply(force,convId){
     enqueueReply(conv,true,'manual',replyDelay());
     return;
   }
-  /* 用户普通发言：先累计到 8 秒检测窗，窗口结束时统一判定一次 */
+  /* v178：群聊——每条消息一到立刻逐成员 50% 判定；单聊仍是 8 秒检测窗 */
+  if(conv.type==='group'){
+    decideGroupMessageReplies(conv);
+    return;
+  }
   openReplyCheck(conv);
 }
 /* v162 连句三档：off=仅 1 条；1-3 = 1条25%/2条45%/3条30%；2-4 = 2条25%/3条45%/4条30%。
@@ -2689,8 +2789,61 @@ function replyCount(){
 /* 连句发送：每条独立消息之间间隔 1~10 秒（含端点）随机，第一条立即发出 */
 const REPLY_GAP_MIN_MS=1000;
 const REPLY_GAP_MAX_MS=10000;
-function finishReply(force,convId,kind){
+/* v176 联系人互回（跨轮）：一条群消息落地后，其余每位成员各自按 PEER_REPLY_RATE(5%) 独立判定。
+   命中者仅回一句、从字卡库随机抽选（公共灵感与专属灵感都不参与）、引用那条消息；
+   互回消息自身继续触发下一层判定，最多 PEER_REPLY_MAX_DEPTH(2) 层，防止无限接力。 */
+function pickPeerCard(convId){
+  const parts=cardPoolParts(convId);
+  const cards=(parts&&parts.cards||[]).filter(c=>c&&!c.image&&String(c.text||'').trim()&&!c.blocked&&
+    c.group!==EMOJI_GROUP&&c.group!==POKE_GROUP&&c.group!==STICKER_GROUP);
+  if(!cards.length)return null;
+  const c=cards[Math.floor(Math.random()*cards.length)];
+  return {text:String(c.text||''),cardId:c.id||null};
+}
+function schedulePeerReplies(conv,sourceMsg,depth,rateOverride){
+  if(!conv||conv.type!=='group'||!sourceMsg)return 0;
+  const d=Number(depth)||0;
+  if(d>=PEER_REPLY_MAX_DEPTH)return 0;
+  const members=(conv.members||[]).filter(m=>m&&m.id&&m.id!==sourceMsg.memberId);
+  const rate=(typeof rateOverride==='number')?rateOverride:PEER_REPLY_RATE;
+  let hits=0;
+  members.forEach(m=>{
+    if(Math.random()*100>=rate)return;
+    const meta={speakerId:m.id,quoteId:sourceMsg.id||null,quote:quoteTextOf(sourceMsg),depth:d+1};
+    const delay=replyDelay();
+    const card=pickPeerCard(conv.id);
+    meta.text=card?card.text:'…';meta.cardId=card?card.cardId:null;
+    enqueueReply(conv,false,'peer',delay,meta);
+    hits++;
+  });
+  return hits;
+}
+function finishPeerReply(conv,meta,nextRate){
+  if(!conv||conv.type!=='group'||!meta||!meta.speakerId)return;
+  const convId=conv.id,msgs=convMessages(conv);
+  const depth=Math.min(PEER_REPLY_MAX_DEPTH,Math.max(1,Number(meta.depth)||1));
+  const text=String(meta.text||'…');
+  const msg={id:uid(),role:'other',text:text,image:null,ts:Date.now(),memberId:meta.speakerId,
+    quote:meta.quote||null,quoteId:meta.quoteId||null,read:false,peerReply:true,peerDepth:depth};
+  msgs.push(msg);
+  if(meta.cardId)recordCardUsage(meta.cardId,'other');
+  removeTypingSpeaker(convId,meta.speakerId);
+  saveState();bumpUnread(convId);
+  if(ui.convId===convId&&ui.screen==='chat')renderChat();
+  const idm=resolveMember(conv,groupMemberById(conv,meta.speakerId));
+  notify(text,idm,conv);
+  /* 链式：本条互回继续对其他成员触发下一层判定（到达上限后 schedulePeerReplies 直接返回 0） */
+  schedulePeerReplies(conv,msg,depth,nextRate);
+  const q=state.pendingReplies&&state.pendingReplies[convId];
+  const batchLeft=ui.replyBatch[convId]||[];
+  if((!q||!q.length)&&!batchLeft.length&&!Object.keys(ui.typingSpeakers[convId]||{}).length){
+    if(ui.convId===convId){ui.typing=false;ui.typingConv=null;}
+    updateTyping();resumeDeferredReplyCheck(convId);
+  }
+}
+function finishReply(force,convId,kind,meta){
   const conv=convById(convId)||activeConv();if(!conv)return;
+  if(kind==='peer'){finishPeerReply(conv,meta);return;}
   /* v170：不要在回复开始时缓存"是否正在看这个会话"。一组连句可能持续几十秒，
      期间切到别的联系人或页面再回来，旧缓存会让后续消息落地时不重渲染，
      表现为对方回复看不到、退出重进才出现。每条消息落地时实时判断并补渲染。 */
@@ -2702,7 +2855,9 @@ function finishReply(force,convId,kind){
   const stopTyping=()=>{
     const pendingLeft=(state.pendingReplies&&state.pendingReplies[conv.id]||[]).length;
     const batchLeft=(ui.replyBatch[conv.id]||[]).length;
-    if(ui.convId===conv.id&&!pendingLeft&&!batchLeft){ui.typing=false;ui.typingConv=null;}
+    /* v176：已排队的互回也持有正在输入占位，必须一并计入，避免提示提前消失 */
+    const speakersLeft=Object.keys(ui.typingSpeakers[conv.id]||{}).length;
+    if(ui.convId===conv.id&&!pendingLeft&&!batchLeft&&!speakersLeft){ui.typing=false;ui.typingConv=null;}
     updateTyping();
     /* v170 兜底：整批落地后若可见消息数与状态不一致，强制重渲染，杜绝"退出重进才看到" */
     if(ui.convId===conv.id&&ui.screen==='chat'){
@@ -2718,28 +2873,70 @@ function finishReply(force,convId,kind){
   if(ui.convId===conv.id){ui.typing=true;ui.typingConv=conv.id;updateTyping();}
   const c=state.config,msgs=convMessages(conv);
   msgs.forEach(m=>{if(m.role==='user'){m.received=true;m.read=true;}});
-  /* v172：群聊内每条系统消息随机署名一位成员，避免拍一拍/表情包总显示第一位；单聊仍为 null */
-  const sender=conv.type==='group'?randomMember(conv):null,senderId=sender?sender.id:null;
+  /* v176：群聊连句每条单独署名一位成员，同一轮内避免连续同一人；单聊仍为 null
+     v177：群聊命中回复使用判定时锁定的成员名单，非命中成员本轮绝不发言 */
+  const groupSpeakers=(kind==='group'&&conv.type==='group'&&meta&&Array.isArray(meta.speakerIds))
+    ?meta.speakerIds.filter(id=>groupMemberById(conv,id)).slice(0,50):null;
+  let senderQueue=groupSpeakers?groupSpeakers.slice():null;
+  let lastSenderId=null;
+  const memberByIdOrStub=id=>groupMemberById(conv,id)||{id:id};
+  const pickSender=()=>{
+    if(conv.type!=='group')return null;
+    if(senderQueue&&senderQueue.length){
+      const id=senderQueue.shift();lastSenderId=id;
+      return memberByIdOrStub(id);
+    }
+    /* 内容条数多于命中成员时，仅在命中成员内循环，不引入未命中成员 */
+    if(groupSpeakers&&groupSpeakers.length)return memberByIdOrStub(groupSpeakers[Math.floor(Math.random()*groupSpeakers.length)]);
+    const all=conv.members||[];
+    if(!all.length)return null;
+    let pool=all;
+    if(lastSenderId&&all.length>1){
+      const others=all.filter(m=>m.id!==lastSenderId);
+      if(others.length)pool=others;
+    }
+    const pick=pool[Math.floor(Math.random()*pool.length)];
+    lastSenderId=pick?pick.id:null;
+    return pick;
+  };
+  /* 拍一拍/表情包/已读不回只从命中成员里挑，且不消耗正文的成员队列 */
+  const pickExtraSender=()=>{
+    if(groupSpeakers&&groupSpeakers.length){
+      return memberByIdOrStub(groupSpeakers[Math.floor(Math.random()*groupSpeakers.length)]);
+    }
+    return pickSender();
+  };
   if(!force&&c.ignoreEnabled&&Math.random()*100<IGNORE_RATE){
-    msgs.push({id:uid(),role:'other',type:'ignored',text:'对方已读不回',ts:Date.now(),read:false,memberId:senderId,quote:null});
+    const ignoreSender=pickExtraSender();
+    msgs.push({id:uid(),role:'other',type:'ignored',text:'对方已读不回',ts:Date.now(),read:false,memberId:ignoreSender?ignoreSender.id:null,quote:null});
     saveState();bumpUnread(conv.id);stopTyping();renderIfActive();return;
   }
   /* v162 拍一拍(公共+专属)全局 8%：作为单独消息发送，不占文字条数、不参与来源权重 */
   const tpls=pokeTemplates();
   if(tpls.length&&Math.random()*100<POKE_RATE){
     const text=pokeText(tpls[Math.floor(Math.random()*tpls.length)],selfIdentity(conv).name);
-    msgs.push({id:uid(),role:'other',type:'poke',text:text,ts:Date.now(),read:false,memberId:senderId,quote:null});
-    saveState();bumpUnread(conv.id);renderIfActive();notify(text,sender,conv);
+    const pokeSender=pickExtraSender();
+    const pokeMsg={id:uid(),role:'other',type:'poke',text:text,ts:Date.now(),read:false,memberId:pokeSender?pokeSender.id:null,quote:null};
+    msgs.push(pokeMsg);
+    saveState();bumpUnread(conv.id);renderIfActive();notify(text,pokeSender,conv);
+    if(conv.type==='group'&&pokeSender)schedulePeerReplies(conv,pokeMsg,0);
   }
   /* v162 表情包(公共+专属)全局 20%：独立于来源权重与文字条数，命中即发 1 张单独消息 */
   const sticker=pickSticker(conv.id);
   if(sticker&&Math.random()*100<STICKER_REPLY_RATE){
-    msgs.push({id:uid(),role:'other',text:sticker.text||'表情包',image:sticker.image,ts:Date.now(),read:false,memberId:senderId,quote:null});
+    const stickerSender=pickExtraSender();
+    const stickerMsg={id:uid(),role:'other',text:sticker.text||'表情包',image:sticker.image,ts:Date.now(),read:false,memberId:stickerSender?stickerSender.id:null,quote:null};
+    msgs.push(stickerMsg);
     /* v175：表情包不计入任何统计，不再记录使用 */
-    saveState();bumpUnread(conv.id);renderIfActive();notify(sticker.text||'[表情包]',sender,conv);
+    saveState();bumpUnread(conv.id);renderIfActive();notify(sticker.text||'[表情包]',stickerSender,conv);
+    if(conv.type==='group'&&stickerSender)schedulePeerReplies(conv,stickerMsg,0);
   }
-  const count=replyCount();
+  /* v177：群聊命中几位成员就发几条正文，一条对应一位命中成员；单聊继续按连句三档 */
+  const count=groupSpeakers?groupSpeakers.length:replyCount();
   const contents=pickReplyContents(count,false,conv.id);
+  if(groupSpeakers&&contents.length<groupSpeakers.length){
+    groupSpeakers.slice(contents.length).forEach(id=>removeTypingSpeaker(conv.id,id));
+  }
   let quote=null,quoteId=null;
   if(c.quoteReply&&Math.random()*100<Number(c.quoteRate||0)){
     const users=msgs.filter(m=>m.role==='user').slice(-10);
@@ -2750,34 +2947,54 @@ function finishReply(force,convId,kind){
       quoteId=picked.id;
     }
   }
-  const sendOne=(item,i)=>{
+  const sendOne=(item,i,senderAtSchedule)=>{
     const text=item.text||'',image=item.image||null;
     /* v169：每条消息落地前都刷新一次输入提示，避免中间某条落地后提示提前消失 */
     if(ui.convId===conv.id){ui.typing=true;ui.typingConv=conv.id;}
-    msgs.push({id:uid(),role:'other',text:text,image:image,ts:Date.now(),memberId:sender?sender.id:null,quote:i===0?quote:null,quoteId:i===0?quoteId:null,read:false});
+    const oneSender=senderAtSchedule!==undefined?senderAtSchedule:pickSender();
+    const oneMsg={id:uid(),role:'other',text:text,image:image,ts:Date.now(),memberId:oneSender?oneSender.id:null,quote:i===0?quote:null,quoteId:i===0?quoteId:null,read:false,groupReply:kind==='group'};
+    msgs.push(oneMsg);
     recordCardUsage(item.cardId,'other');
-    saveState();bumpUnread(conv.id);renderIfActive();notify(text||'[表情包]',sender,conv);
+    saveState();bumpUnread(conv.id);renderIfActive();notify(text||'[表情包]',oneSender,conv);
+    if(conv.type==='group'&&oneSender)schedulePeerReplies(conv,oneMsg,0);
   };
   /* 每一条内容都是一条独立消息依次发出；句数概率即消息条数，不在一条消息里拼接多张字卡 */
   /* 第一条立即发出，其后每条与前一条间隔 1~10 秒（含端点）随机，逐条累加；同一批的随机间隔预先固定，避免重渲染导致间隔漂移 */
   /* v159：连句分批按联系人隔离且互不打断——不再清掉本联系人上一次回复尚未发完的分批，
      多条排队回复的连句各自并行落地，各自只从批次中移除自己的定时器。 */
   const batch=ui.replyBatch[conv.id]||(ui.replyBatch[conv.id]=[]);
+  const nextGap=()=>kind==='group'
+    ?GROUP_REPLY_GAP_MIN_MS+Math.floor(Math.random()*(GROUP_REPLY_GAP_MAX_MS-GROUP_REPLY_GAP_MIN_MS+1))
+    :REPLY_GAP_MIN_MS+Math.floor(Math.random()*(REPLY_GAP_MAX_MS-REPLY_GAP_MIN_MS+1));
   let at=0;
   contents.forEach((item,i)=>{
-    if(i>0)at+=REPLY_GAP_MIN_MS+Math.floor(Math.random()*(REPLY_GAP_MAX_MS-REPLY_GAP_MIN_MS+1));
+    if(i>0)at+=nextGap();
+    /* v176：排队时就确定本条发言人并挂上正在输入；v177 群聊命中名单已在入队时统一占位，此处不重复累加 */
+    const scheduledSender=pickSender();
+    if(conv.type==='group'&&scheduledSender&&kind!=='group')addTypingSpeaker(conv.id,scheduledSender.id);
     const h=setTimeout(()=>{
       ui.replyBatch[conv.id]=(ui.replyBatch[conv.id]||[]).filter(x=>x!==h);
-      sendOne(item,i);
+      if(conv.type==='group'&&scheduledSender)removeTypingSpeaker(conv.id,scheduledSender.id);
+      sendOne(item,i,scheduledSender);
       if(i===contents.length-1)stopTyping();
     },at);
     ui.replyBatch[conv.id].push(h);
   });
 }
+/* v180：主动发送周期为纯跳过模式——只认当前打开的单聊。
+   当前打开的是群聊（或没有会话）时，本次周期直接跳过，不向任何会话发送消息，只推进 lastProactiveAt。 */
+function pickProactiveConv(){
+  const conv=activeConv();
+  return conv&&conv.type!=='group'?conv:null;
+}
 function fireProactive(){
   state.config.lastProactiveAt=Date.now();
   saveState();syncSWConfig();
-  triggerReply(true);
+  const conv=pickProactiveConv();
+  if(!conv)return;/* v180：当前是群聊时本次周期直接跳过，不发任何消息，只推进时间 */
+  ui.typingText=state.config.typingText||'正在输入';
+  if(ui.convId===conv.id){ui.typing=true;ui.typingConv=conv.id;updateTyping();}
+  enqueueReply(conv,true,'cycle',replyDelay());
 }
 /* ------------------------------------------------------------ 后台保活（前端持续调度）
    浏览器无法保证页面在系统后台真正常驻，但只要页面进程存活，就通过：
@@ -2881,7 +3098,7 @@ function schedulePendingReply(convId,pending,now){
     const idx=q.findIndex(x=>x.id===pending.id);if(idx<0)return;
     q.splice(idx,1);if(!q.length)delete state.pendingReplies[convId];
     flushSave();
-    finishReply(!!pending.force,convId,pending.kind);
+    finishReply(!!pending.force,convId,pending.kind,pending.meta);
   },Math.max(0,pending.at-now));
   timers[pending.id]=timer;
 }
@@ -2904,9 +3121,11 @@ function reconcileBackground(){
         const idx=still.findIndex(x=>x.id===pending.id);if(idx<0)return;
         still.splice(idx,1);if(!still.length)delete state.pendingReplies[cid];
         flushSave();
-        finishReply(!!pending.force,cid,pending.kind);
+        finishReply(!!pending.force,cid,pending.kind,pending.meta);
       }else{
         if(ui.convId===cid){ui.typing=true;ui.typingConv=cid;}
+        /* v177：恢复群聊多位成员的正在输入占位（幂等，避免重复计数） */
+        ensurePendingTypingSpeakers(cid);
         schedulePendingReply(cid,pending,now);
       }
     });
@@ -3025,7 +3244,7 @@ function addUserMessage(text,convId){
   maybeSystemReaction(msg.id,conv.id);
   ui.quoteTarget=null;ui.peek.clear();
   const old=$('#draft');if(old){old.value='';if(!ui.draftComposing)autoGrow(old);}
-  ui.draft='';ui.draftConv=conv.id;saveState();renderChat();
+  ui.draft='';ui.draftConv=conv.id;saveState();renderChat(false,msg);
   triggerReply(false,conv.id);
   const d=$('#draft');if(d)try{d.focus();}catch(e){}
 }
@@ -3116,7 +3335,7 @@ function pickChatImage(accept,needCheck){
       const msg={id:uid(),role:'user',type:'photo',text:'图片',image:data,ts:Date.now(),received:true,read:false,memberId:null,quote:null};
       convMessages(conv).push(msg);
       maybeSystemReaction(msg.id,conv.id);
-      closeModal();saveState();renderChat(true);playSendSound();triggerReply(false,conv.id);
+      closeModal();saveState();renderChat(true,msg);playSendSound();triggerReply(false,conv.id);
     }catch(e){toast('图片读取失败');}
   });
 }
@@ -3542,7 +3761,24 @@ function chatListHTML(list){
   });
   return out;
 }
-function renderChat(keepScroll){
+/* v181：发送时增量追加一条消息，避免把整份消息列表重新生成并插入 DOM。
+   仅在"当前会话最后一条就是要追加的消息"时启用；时间分割线规则与 chatListHTML 保持一致。 */
+function appendChatMessage(msg){
+  const canvas=$('#screen-chat #chat-bg');if(!canvas)return false;
+  const msgs=convMessages(activeConv());
+  const idx=msgs.findIndex(x=>x.id===msg.id);
+  const prev=idx>0?msgs[idx-1]:null;
+  let html='';
+  if(prev&&(Number(msg.ts)||0)-(Number(prev.ts)||0)>=30*60000){
+    const d=new Date(Number(msg.ts)||0);
+    const label=(d.getMonth()+1)+'月'+d.getDate()+'日 '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
+    html+='<div class="chat-divider" role="separator" aria-label="时间分割线"><span>'+label+'</span></div>';
+  }
+  html+=messageHTML(msg);
+  canvas.insertAdjacentHTML('beforeend',html);
+  return true;
+}
+function renderChat(keepScroll,appendMsg){
   const scroller=$('#chat-scroll');const pos=keepScroll&&scroller?scroller.scrollTop:null;
   const oldDraft=$('#draft');
   /* 草稿绑定会话：切换联系人时清空，避免把上一位的输入误发给下一位；同一会话返回聊天页仍保留草稿 */
@@ -3553,9 +3789,16 @@ function renderChat(keepScroll){
   if(ui.quoteTarget&&ui.quoteTarget.convId!==ui.convId)ui.quoteTarget=null;
   const c=state.config,conv=activeConv();
   /* 有写盘待回复时，回到该会话就恢复“正在输入”，直到回复真正落地再隐藏 */
-  if(conv&&((state.pendingReplies&&state.pendingReplies[conv.id]||[]).length)){ui.typing=true;ui.typingConv=conv.id;}
+  if(conv&&((state.pendingReplies&&state.pendingReplies[conv.id]||[]).length)){
+    ui.typing=true;ui.typingConv=conv.id;
+    ensurePendingTypingSpeakers(conv.id); /* v177：恢复群聊命中成员并列头像 */
+  }
   const title=conv?(conv.type==='group'?(conv.name||'群聊')+' · '+((conv.members||[]).length||0):(conv.name||'对话')):'对话';
-  const list=chatListHTML(convMessages(conv));
+  const host=$('#screen-chat');
+  const msgsNow=conv?convMessages(conv):[];
+  /* v181：只有"当前会话最后一条就是要追加的消息"时才走增量渲染，其余场景仍全量重建 */
+  const canAppend=!!appendMsg&&!!host&&!!host.querySelector('#chat-bg')&&msgsNow.length>0&&msgsNow[msgsNow.length-1]===appendMsg;
+  const list=canAppend?null:chatListHTML(msgsNow);
   let typingAvatar=null,typingName='对方',typingColor='#8c8c8c';
   if(conv){
     if(conv.type==='group'){
@@ -3577,7 +3820,8 @@ function renderChat(keepScroll){
   const topHTML=topbar(title,topExtra,null,quizChip);
   /* v127：正在输入提示改为透明浮层，挂在输入栏上方、脱离文档流，不占高度、不拦截触摸 */
   const typingBar='<div class="typing" id="typing-bar" '+(ui.typing?'':'hidden')+'>'+
-      avatarHTML(typingAvatar,typingName,typingColor,22)+
+      '<span class="typing-avatar-single">'+avatarHTML(typingAvatar,typingName,typingColor,22)+'</span>'+
+      '<span class="typing-avatars" hidden></span>'+
       '<span class="typing-text">'+esc(ui.typingText||'正在输入')+'</span>'+
       '<span class="dots"><i></i><i></i><i></i></span>'+
     '</div>';
@@ -3586,8 +3830,7 @@ function renderChat(keepScroll){
   const quoteHTML=(ui.quoteTarget&&ui.quoteTarget.convId===(conv&&conv.id)?
       '<div class="quote-compose">'+ic('quote',14)+quoteComposeBody+
         '<button class="icon-btn" data-act="quote-cancel" aria-label="取消引用">'+ic('close',16)+'</button></div>':'');
-  const stream=chatStreamHTML(list,quoteHTML);
-  const host=$('#screen-chat');
+  const stream=canAppend?'':chatStreamHTML(list,quoteHTML);
   const normalComposer=!(ui.call&&!ui.call.mini)&&!ui.recording;
   const keepDraft=!!oldDraft&&normalComposer;
   if(keepDraft){
@@ -3597,15 +3840,25 @@ function renderChat(keepScroll){
     const ss=oldDraft.selectionStart,se=oldDraft.selectionEnd;
     const oldTop=host.querySelector('.topbar');
     if(oldTop)oldTop.outerHTML=topHTML;
-    ['#chat-scroll','.quote-compose','#typing-bar'].forEach(sel=>{
-      const el=host.querySelector(sel);if(el)el.remove();
-    });
-    if(composer)composer.insertAdjacentHTML('beforebegin',stream);
-    else host.insertAdjacentHTML('afterbegin',stream);
+    if(canAppend){
+      /* 增量：只移除引用条与输入提示，保留消息流 DOM，仅追加刚发出的那一条 */
+      ['.quote-compose','#typing-bar'].forEach(sel=>{const el=host.querySelector(sel);if(el)el.remove();});
+      appendChatMessage(appendMsg);
+    }else{
+      ['#chat-scroll','.quote-compose','#typing-bar'].forEach(sel=>{
+        const el=host.querySelector(sel);if(el)el.remove();
+      });
+      if(composer)composer.insertAdjacentHTML('beforebegin',stream);
+      else host.insertAdjacentHTML('afterbegin',stream);
+    }
     /* 组合中不回写 value、不改高度，避免候选词被清除、首字母残留 */
     if(oldDraft.value!==(ui.draft||''))oldDraft.value=ui.draft||'';
-    /* 每次重渲染都按当前内容重算高度：发送后草稿清空时必须缩回单行，避免输入框残留多行高度变得很宽/很高 */
-    if(!ui.draftComposing)autoGrow(oldDraft);
+    /* 每次重渲染都按当前内容重算高度：发送后草稿清空时必须缩回单行，避免输入框残留多行高度变得很宽/很高。
+       v181：增量发送且草稿已空时直接交还 CSS 单行高度，跳过 scrollHeight 的两次强制布局 */
+    if(!ui.draftComposing){
+      if(canAppend&&!(ui.draft||''))oldDraft.style.height='';
+      else autoGrow(oldDraft);
+    }
     if(wasFocused){oldDraft.focus();try{oldDraft.setSelectionRange(ss,se);}catch(e){}}
   }else{
     host.innerHTML=topHTML+stream+composerFooterHTML()+plusPanelHTML();
@@ -3625,7 +3878,12 @@ function renderChat(keepScroll){
     curComposer.classList.toggle('with-plus',ui.plusOpen);
     const plusBtn=curComposer.querySelector('.plus-btn');if(plusBtn)plusBtn.classList.toggle('open',ui.plusOpen);
   }
-  applyAppearance();updateTyping();scrollBottom(pos);
+  /* v181：增量追加消息时不改主题/背景/气泡样式，跳过外观重应用，避免大列表样式重算 */
+  if(!canAppend)applyAppearance();
+  updateTyping();
+  /* v181：增量发送时滚动放到下一帧，避免同步读取 scrollHeight 触发大列表强制布局 */
+  if(canAppend&&pos==null)requestAnimationFrame(()=>scrollBottom(null));
+  else scrollBottom(pos);
 }
 /* 字卡列表过滤：顶层按模块（文字类字卡 / 表情包 / emoji / 拍一拍文案）切换，
    文字类字卡模块内再按分组下拉筛选；不再提供排序方式，统一按最近添加排序 */
@@ -3962,7 +4220,7 @@ function renderSettings(){
       quoteRateRow()+
       joinModeRow()+
       '<div class="join-hint">关闭：仅发 1 条；1-3 句：1 条 25% / 2 条 45% / 3 条 30%；2-4 句：2 条 25% / 3 条 45% / 4 条 30%。拍一拍（公共+专属）全局 8%、表情包（公共+专属）全局 20%，均作为单独消息发送，不占文字条数、不受来源概率影响</div>'+
-      '<div class="join-hint">回复判定：孤立消息（8 秒内仅此一条）100% 回复；8 秒内连续发送多条时，每条按 15% 概率判定，如果都未命中则至少判定一条回复，判定后在最短—最长等待时间内落地</div>'+
+      '<div class="join-hint">回复判定：单聊——孤立消息（8 秒内仅此一条）100% 回复；8 秒内连续发送多条时，每条按 15% 概率判定，如果都未命中则至少判定一条回复。群聊——每条消息一到就立即判定，群内每位成员各自独立按 50% 判定是否回复（不再等 8 秒窗口），多位命中者一起显示正在输入并各回一条，全部未命中则本条不回；多条消息的回复组可同时排队落地。连句档位只作用于单聊，判定后在最短—最长等待时间内落地</div>'+
       toggleRow('拼字发送','config.spellEnabled')+
       toggleRow('灵感拾取','config.inspirationEnabled')+
       '<div class="join-hint">关闭灵感拾取后，系统不再拾取你发送的话，公共灵感与每位联系人的专属灵感都不再参与回复/信件抽取；这两项原本的抽取权重会平均分配给其余来源。已拾取的条目仍保留，可继续查看或删除，重新开启后恢复生效。</div>'+
@@ -3971,7 +4229,7 @@ function renderSettings(){
     '</div></div>'+
     '<div class="section"><h2 class="section-title">主 动</h2><div class="panel">'+
       '<div class="row delay-range-row"><span>主动发送周期</span><span class="delay-ctrl"><input type="number" min="0" class="delay-num" data-bind="config.proactiveMin" value="'+(Number(state.config.proactiveMin)||0)+'"><span class="unit-static">分钟</span></span></div>'+
-      '<div class="join-hint">设置为大于 0 的分钟后即按周期主动发送，无需开启后台保活；填 0 表示关闭。后台保活只增强切后台/关页后的存活能力</div>'+
+      '<div class="join-hint">设置为大于 0 的分钟后即按周期主动发送，无需开启后台保活；填 0 表示关闭。主动发送只对单聊生效；停留在群聊时周期到点直接跳过，不会向任何会话发送。后台保活只增强切后台/关页后的存活能力</div>'+
     '</div></div>'+
     '<div class="section"><h2 class="section-title">通 知 与 音 效</h2><div class="panel">'+
       toggleRow('系统通知','config.notify')+
@@ -6032,13 +6290,14 @@ async function init(){
 /* 只读规则探针：供自动化回归直接检查常量与概率分布；产品逻辑完全不依赖它。
    与 __pickTrace 一样默认无副作用，仅被调用时才返回快照或构造测试场景。 */
 window.__rulesProbe={
-  consts:()=>({BURST_WINDOW_MS,BURST_REPLY_RATE,POKE_RATE,STICKER_REPLY_RATE}),
+  consts:()=>({BURST_WINDOW_MS,BURST_REPLY_RATE,GROUP_MEMBER_REPLY_RATE,POKE_RATE,STICKER_REPLY_RATE}),
   inspOn:()=>state.config.inspirationEnabled!==false,
   inspCount:()=>(state.inspiration||[]).length,
   replyWeights:(convId)=>replySourceWeights(convId||activeConv()&&activeConv().id).weights,
   inspPoolSize:(convId)=>cardPoolParts(convId||activeConv()&&activeConv().id).insp.length,
   capture:(text,convId)=>captureInspiration(text,convId||activeConv()&&activeConv().id),
   roundBusy:(convId)=>replyRoundBusy(convId||activeConv()&&activeConv().id),
+  openCheck:(convId)=>{const c=convById(convId||activeConv()&&activeConv().id);if(!c)return 0;openReplyCheck(c);return 1;},
   check:(convId)=>{const c=state.replyChecks&&state.replyChecks[convId||activeConv()&&activeConv().id];return c?{start:c.start,end:c.end,count:c.count,decided:!!c.decided,hit:!!c.hit,waiting:!!c.waiting}:null;},
   typingFor:(convId)=>typingVisibleFor(convId||activeConv()&&activeConv().id),
   msgCount:(convId)=>{const c=convById(convId||activeConv()&&activeConv().id);return c?convMessages(c).length:0;},
@@ -6061,6 +6320,37 @@ window.__rulesProbe={
   memberId:(convId,memberId)=>{const c=convById(convId);return c?memberIdentity(c,groupMemberById(c,memberId)):null;},
   firstMember:(convId)=>{const c=convById(convId);return c?memberIdentity(c,(c.members||[])[0]):null;},
   msgAuthors:(convId)=>{const c=convById(convId);if(!c)return[];return convMessages(c).filter(m=>m.role==='other').map(m=>resolveMember(c,m.memberId));},
+  /* v176：跨轮联系人互回探针（确定性驱动，便于验证 5% 命中/两层链式/引用/字卡库来源） */
+  peerConsts:()=>({rate:PEER_REPLY_RATE,maxDepth:PEER_REPLY_MAX_DEPTH}),
+  peerMsgs:(convId)=>{const c=convById(convId);if(!c)return[];return convMessages(c).filter(m=>m.peerReply).map(m=>({id:m.id,text:m.text,memberId:m.memberId,quote:m.quote,quoteId:m.quoteId,depth:m.peerDepth||0}));},
+  typingSpeakers:(convId)=>Object.keys((ui.typingSpeakers&&ui.typingSpeakers[convId])||{}),
+  /* v178：群聊逐条立即判定探针；rateOverride 可确定性驱动命中/未命中 */
+  forceGroupDecide:(convId,rateOverride)=>{const c=convById(convId||activeConv()&&activeConv().id);return c?decideGroupMessageReplies(c,rateOverride):0;},
+  forceGroupDecideWith:(convId,ids)=>{const c=convById(convId||activeConv()&&activeConv().id);return c?decideGroupMessageReplies(c,undefined,Array.isArray(ids)?ids:[]):0;},
+  forceSingleDecide:(convId)=>{decideReplyCheck(convId||activeConv()&&activeConv().id);return 1;},
+  /* v179：主动发送周期（仅单聊）探针 */
+  forceProactiveFire:()=>{fireProactive();return 1;},
+  proactiveTarget:()=>{const c=pickProactiveConv();return c?c.id:null;},
+  proactiveLast:()=>Number(state.config.lastProactiveAt)||0,
+  groupCheckSpeakers:(convId)=>{
+    const q=state.pendingReplies&&state.pendingReplies[convId||activeConv()&&activeConv().id]||[];
+    const s=new Set();q.forEach(p=>{if(p&&p.kind==='group'&&p.meta&&Array.isArray(p.meta.speakerIds))p.meta.speakerIds.forEach(id=>s.add(id));});
+    return [...s];
+  },
+  pendingMeta:(convId)=>{const q=state.pendingReplies&&state.pendingReplies[convId||activeConv()&&activeConv().id];return q?q.map(x=>({kind:x.kind,meta:x.meta||null})):[];},
+  groupReplyMsgs:(convId)=>{const c=convById(convId||activeConv()&&activeConv().id);if(!c)return[];return convMessages(c).filter(m=>m.groupReply).map(m=>({id:m.id,text:m.text,memberId:m.memberId}));},
+  /* 用一条指定成员的消息触发互回判定；rateOverride=100 时命中所有其他成员，=0 时全不命中 */
+  forcePeer:(convId,sourceMemberId,rateOverride)=>{
+    const c=convById(convId);if(!c||c.type!=='group')return 0;
+    const src={id:'probeSrc'+uid(),role:'other',memberId:sourceMemberId,text:'探针来源消息'};
+    return schedulePeerReplies(c,src,0,rateOverride);
+  },
+  /* 直接落地一条互回（测试链式深度与引用），不经过 5% 随机 */
+  forcePeerLand:(convId,speakerId,quoteId,quote,text,depth,nextRate)=>{
+    const c=convById(convId);if(!c||c.type!=='group')return 0;
+    finishPeerReply(c,{speakerId:speakerId,quoteId:quoteId||null,quote:quote||null,text:text||'互回测试',depth:depth||1},nextRate);
+    return 1;
+  },
   pick:(n,convId)=>pickCards(n,true,convId||activeConv()&&activeConv().id),
   join:()=>replyCount(),
   letterWeights:(convId)=>letterReplySourceWeights(convId||activeConv()&&activeConv().id).weights,
