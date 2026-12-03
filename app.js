@@ -178,8 +178,8 @@ const stamp = ()=>{const d=new Date();return d.getFullYear()+String(d.getMonth()
 function getPath(o,p){return p.split('.').reduce((a,k)=>a==null?undefined:a[k],o);}
 function setPath(o,p,v){const k=p.split('.');let a=o;for(let i=0;i<k.length-1;i++)a=a[k[i]];a[k[k.length-1]]=v;}
 const STICKER_GROUP='表情包',EMOJI_GROUP='emoji',POKE_GROUP='拍一拍文案',POKE_RATE=8,STICKER_REPLY_RATE=20;
-const BURST_WINDOW_MS=10000;   /* v162：连发判定窗口 10 秒 */
-const BURST_REPLY_RATE=15;     /* v162：连发时每条被回复的概率 15% */
+const BURST_WINDOW_MS=5000;    /* v166：连发判定窗口 5 秒 */
+const BURST_REPLY_RATE=15;     /* 连发判定：5 秒窗口内多条消息时，每条按 15% 概率判定是否命中；全部未命中时兜底至少回一条 */
 const JOIN_MODE_OFF='off',JOIN_MODE_1_3='1-3',JOIN_MODE_2_4='2-4';
 const DEFAULT_WORDS=['嗯','好','哈哈','知道了','稍等','可以','好的','收到','是的','不是','谢谢','对不起','没关系','在吗','来了','马上','明白了','辛苦了','不错','加油'];
 /* 拼字默认词库：用户可自行添加、修改、删除，数量不限。
@@ -461,6 +461,7 @@ function makeDefaults(){
     spellWords:clone(DEFAULT_SPELL_WORDS),
     spellLibVersion:SPELL_LIB_VERSION,
     pendingReplies:{},  /* v148：待落地回复按联系人 convId 分开存储，刷新/重启后各自按原定时间补发，互不占用通道 */
+    replyChecks:{},  /* v164：5 秒检测窗，按联系人独立；窗内只累计消息，窗口结束时统一判定一次并锁定 */
     pendingReactions:{},
     reactionUnread:{},
     quizUnread:{},
@@ -469,6 +470,7 @@ function makeDefaults(){
     letters:[],
     letterUnread:0,
     letterDrafts:{},  /* v160：信件草稿箱，按联系人 convId 独立暂存未寄出的信件 */
+    callLogs:[],  /* v163：通话记录，仅记录已接通的通话时间与时长 */
     conversations:[
       {id:uid(),type:'single',name:'对方',avatar:null,color:'#8c8c8c',messages:[],background:null}
     ],
@@ -699,6 +701,24 @@ function normalize(s){
     const p=s.pendingReply;
     if(!(out.pendingReplies[p.convId]||[]).length)pushPending(p.convId,p);
   }
+  /* v164：5 秒检测窗持久化。只保留仍存在的联系人、end 有效的窗口；
+     decided/hit 用于标记"本次窗口是否已判定/是否命中"，判定后锁定到下一条用户消息。 */
+  out.replyChecks={};
+  if(s.replyChecks&&typeof s.replyChecks==='object'){
+    Object.keys(s.replyChecks).forEach(cid=>{
+      const c=s.replyChecks[cid];if(!c)return;
+      if(!out.conversations.some(x=>x.id===cid))return;
+      const end=Number(c.end);if(!(end>0))return;
+      out.replyChecks[cid]={
+        start:Number(c.start)||(end-BURST_WINDOW_MS),
+        end:end,
+        count:Math.max(1,Number(c.count)||1),
+        decided:!!c.decided,
+        hit:!!c.hit,
+        naturalHit:!!c.naturalHit
+      };
+    });
+  }
   out.pendingReactions={};
   if(s.pendingReactions&&typeof s.pendingReactions==='object'){
     /* 每条消息独立一条待反馈记录（以消息 id 为键天然去重）；仅校验消息仍存在且反应未满 */
@@ -797,6 +817,16 @@ function normalize(s){
   out.letters.forEach(l=>{l.toConvId=validConv(l.toConvId)?l.toConvId:primary;});
   /* v160：草稿箱归属联系人，收件人已删除的草稿一并丢弃 */
   Object.keys(out.letterDrafts).forEach(cid=>{if(!validConv(cid))delete out.letterDrafts[cid];});
+  /* v163：通话记录。仅保留「已接通」的记录：必须有有效联系人、接通时间(at)与通话时长(duration>0)；
+     未接通/时长为 0 的不计入统计。字段收敛防止脏数据影响展示。 */
+  out.callLogs=(Array.isArray(s.callLogs)?s.callLogs:[]).filter(r=>r&&validConv(r.convId)&&Number(r.at)>0&&Number(r.duration)>0).map(r=>({
+    id:String(r.id||uid()),
+    convId:String(r.convId),
+    at:Number(r.at),
+    duration:Math.max(1,Math.round(Number(r.duration))),
+    mode:r.mode==='video'?'video':'voice',
+    role:r.role==='incoming'?'incoming':'outgoing'
+  })).sort((a,b)=>b.at-a.at).slice(0,1000);
   return out;
 }
 /* v158：用户删除字卡时，若删除的是内置 emoji/拍一拍文案，记入墓碑，刷新后不再补回。
@@ -874,7 +904,7 @@ function flushSave(){
 function saveState(){clearTimeout(saveTimer);saveTimer=setTimeout(flushSave,100);}
 
 /* ----------------------------------------------------------- small pieces */
-const ui={screen:'conversations',convId:null,draft:'',draftConv:null,draftComposing:false,typing:false,typingConv:null,typingText:'正在输入',peek:new Set(),locatedId:null,selected:new Set(),filter:TEXT_MODULE,cardGroup:'全部',query:'',moveTargets:[],pendingConfirm:null,replyTimers:{},replyBatch:{},userMsgTick:{},proTimer:null,nextProactiveAt:0,keepAliveTimer:null,wakeLock:null,wakeLockGen:0,toastTimer:null,recording:null,voiceAudio:null,voicePlayingId:null,profileTarget:null,contactDraft:null,editingContactId:null,chatFrom:null,longPressAt:0,lastPokeTap:0,cardImages:[],cssDraft:null,quizDraft:null,quizTimers:{},reactionTimers:{},quoteTarget:null,call:null,callTimer:null,callIncomingTimer:null,callConnectTimer:null,callAutoHangTimer:null,callMissTimer:null,callMiniDrag:null,plusOpen:false,calYear:0,calMonth:0,calDay:null,diaryEmoji:null,diaryStatus:null,diaryText:'',diaryTimer:null,diaryNextAt:0,letterDraft:null,letterTo:null,letterView:'list',letterActiveId:null,letterTimers:{},letterQuoteExpanded:false,letterDraftExit:null,keepAliveExampleAt:0,keepAliveExampleDue:0,ownConvId:null,ownFilter:TEXT_MODULE,ownGroup:'默认',inspFilter:'global',inputCache:{}};
+const ui={screen:'conversations',convId:null,draft:'',draftConv:null,draftComposing:false,typing:false,typingConv:null,typingText:'正在输入',peek:new Set(),locatedId:null,selected:new Set(),filter:TEXT_MODULE,cardGroup:'全部',query:'',moveTargets:[],pendingConfirm:null,replyTimers:{},replyBatch:{},userMsgTick:{},replyCheckTimers:{},proTimer:null,nextProactiveAt:0,keepAliveTimer:null,wakeLock:null,wakeLockGen:0,toastTimer:null,recording:null,voiceAudio:null,voicePlayingId:null,profileTarget:null,contactDraft:null,editingContactId:null,chatFrom:null,longPressAt:0,lastPokeTap:0,cardImages:[],cssDraft:null,quizDraft:null,quizTimers:{},reactionTimers:{},quoteTarget:null,call:null,callTimer:null,callIncomingTimer:null,callConnectTimer:null,callAutoHangTimer:null,callMissTimer:null,callMiniDrag:null,plusOpen:false,calYear:0,calMonth:0,calDay:null,diaryEmoji:null,diaryStatus:null,diaryText:'',diaryTimer:null,diaryNextAt:0,letterDraft:null,letterTo:null,letterView:'list',letterActiveId:null,letterTimers:{},letterQuoteExpanded:false,letterDraftExit:null,keepAliveExampleAt:0,keepAliveExampleDue:0,ownConvId:null,ownFilter:TEXT_MODULE,ownGroup:'默认',inspFilter:'global',inputCache:{},wordStatMonth:'',callLogPage:0};
 /* v139：iOS 上中文输入法组合期间点击按钮会让输入框先失焦并把未上屏文本清空，
    导致 group-add 等从 DOM 读到空值而判定「请输入名称」。这里在 input / compositionend
    阶段把弹窗输入框的值实时缓存，按钮读取时以缓存兜底，避免 iOS 上添加分组失败。 */
@@ -2163,7 +2193,22 @@ function addCallNotice(text,convId){
   saveState();bumpUnread(conv.id);
   if(ui.screen==='chat'&&ui.convId===conv.id)renderChat(true);
 }
+/* v163：通话结束统一记录。只记录「已接通」的通话（status=connected 且有 connectedAt），
+   时长从接通时刻算到结束时刻（至少 1 秒）。logged 标记防止同一次通话被多个出口重复记录。 */
+function recordCallLog(){
+  const call=ui.call;
+  if(!call||call.logged||call.status!=='connected'||!Number(call.connectedAt))return;
+  call.logged=true;
+  const convId=call.convId;
+  if(!convById(convId))return; /* 联系人已删除则不记 */
+  const duration=Math.max(1,Math.round((Date.now()-Number(call.connectedAt))/1000));
+  if(!Array.isArray(state.callLogs))state.callLogs=[];
+  state.callLogs.unshift({id:uid(),convId:convId,at:Number(call.connectedAt),duration:duration,mode:call.mode==='video'?'video':'voice',role:call.role==='incoming'?'incoming':'outgoing'});
+  if(state.callLogs.length>1000)state.callLogs.length=1000;
+  saveState();
+}
 function stopCallRuntime(){
+  recordCallLog();
   clearInterval(ui.callTimer);ui.callTimer=null;
   clearTimeout(ui.callConnectTimer);ui.callConnectTimer=null;
   clearTimeout(ui.callAutoHangTimer);ui.callAutoHangTimer=null;
@@ -2317,11 +2362,12 @@ function updateTyping(){
   bar.hidden=!conv||!typingVisibleFor(conv.id);
   const sp=bar.querySelector('.typing-text');if(sp)sp.textContent=ui.typingText||'正在输入';
 }
-/* v162 消息回复判定（替换 v159 的"每条必回+每3条周期"）：
-   - 孤立消息（该会话最近 10 秒内用户只发了这一条）→ 100% 回复。
-   - 连发消息（该会话最近 10 秒内用户消息超过一条）→ 每条按 BURST_REPLY_RATE(15%) 判定是否回复。
-   判定命中才入队，并在用户设定的最短—最长时间内落地；未命中则本条不回复、不显示正在输入。
-   force（主动发送/手动让对方说话）不受此判定影响，始终回复。
+/* v164 消息回复判定（替换 v162 的"每条各自判定"）：
+   用户发言先开启/加入一个 5 秒检测窗，窗内只累计消息、不做判定；
+   窗口结束时统一判定一次：窗内仅 1 条 → 100% 回复；超过 1 条 → 每条按 BURST_REPLY_RATE(15%) 判定，若整批都未命中则兜底至少判定一条回复。
+   判定后该窗口锁定，等用户下一次主动消息再开启新检测窗。
+   命中才入队，并在用户设定的最短—最长时间内落地；未命中则本批不回复、不显示正在输入。
+   force（主动发送/手动让对方说话）不参与窗口判定，始终回复。
    排队仍按联系人 convId 隔离、互不打断，刷新/回前台后各自补发。
    kind: 'normal'=消息触发；'manual'=主动发送/手动。 */
 function enqueueReply(conv,force,kind,delay){
@@ -2350,24 +2396,61 @@ function replyDelay(){
   if(hi<lo){const t=lo;lo=hi;hi=t;}
   return (lo+Math.random()*(hi-lo))*1000;
 }
-/* v162：统计该会话最近 BURST_WINDOW_MS(10 秒)内用户发出的消息条数（含刚发出的这条）。
-   =1 → 孤立消息，100% 回复；>1 → 连发，每条只有 BURST_REPLY_RATE(15%) 概率被回复。 */
-function recentUserMsgCount(convId){
-  const conv=convById(convId);if(!conv)return 0;
-  const now=Date.now(),cut=now-BURST_WINDOW_MS;
-  return (convMessages(conv)||[]).filter(m=>m&&m.role==='user'&&Number(m.ts||0)>=cut&&Number(m.ts||0)<=now).length;
+/* v164：开启/加入该联系人的 5 秒检测窗。窗内只累计消息数，不做判定。
+   没有窗口、或窗口已判定（收到用户下一条主动消息）→ 开新窗。 */
+function openReplyCheck(conv){
+  if(!state.replyChecks)state.replyChecks={};
+  ui.replyCheckTimers=ui.replyCheckTimers||{};
+  const now=Date.now();
+  let ck=state.replyChecks[conv.id];
+  if(!ck||ck.decided){
+    if(ui.replyCheckTimers[conv.id]){clearTimeout(ui.replyCheckTimers[conv.id]);delete ui.replyCheckTimers[conv.id];}
+    ck={start:now,end:now+BURST_WINDOW_MS,count:0,decided:false,hit:false};
+    state.replyChecks[conv.id]=ck;
+  }
+  ck.count++;
+  /* 计数变化后立即写盘：窗口内连发条数必须准确持久化，刷新后判定才不会把连发误判为孤立 */
+  flushSave();
+  scheduleReplyCheckTimer(conv.id,Math.max(0,Number(ck.end)-Date.now()));
+}
+function scheduleReplyCheckTimer(convId,delay){
+  ui.replyCheckTimers=ui.replyCheckTimers||{};
+  clearTimeout(ui.replyCheckTimers[convId]);
+  ui.replyCheckTimers[convId]=setTimeout(()=>decideReplyCheck(convId),delay);
+}
+/* 窗口结束：统一判定一次，并把窗口锁定为已判定，等用户下一条主动消息再开新窗。 */
+function decideReplyCheck(convId){
+  ui.replyCheckTimers=ui.replyCheckTimers||{};
+  clearTimeout(ui.replyCheckTimers[convId]);delete ui.replyCheckTimers[convId];
+  const ck=state.replyChecks&&state.replyChecks[convId];
+  if(!ck||ck.decided)return;
+  ck.decided=true;
+  const conv=convById(convId);
+  if(!conv){flushSave();return;}
+  /* v165：多条消息先逐条按 15% 判定；若整批都未命中，兜底至少判定一条回复 */
+  const n=Number(ck.count)||0;
+  let naturalHit=n<=1;
+  for(let i=0;i<n&&!naturalHit;i++){if(Math.random()*100<BURST_REPLY_RATE)naturalHit=true;}
+  ck.naturalHit=!!naturalHit;
+  const hit=naturalHit||n>1;
+  ck.hit=!!hit;
+  flushSave();
+  if(!hit)return;
+  ui.typingText=state.config.typingText||'正在输入';
+  if(ui.convId===convId){ui.typing=true;ui.typingConv=convId;updateTyping();}
+  enqueueReply(conv,false,'normal',replyDelay());
 }
 function triggerReply(force,convId){
   const conv=convById(convId)||activeConv();if(!conv)return;
-  /* 普通用户发言：按 10 秒窗口判定是否回复。连发时 15% 命中才回复，未命中直接结束。
-     force（主动发送/手动让对方说话/speak）不受判定影响，始终回复。 */
-  if(!force&&recentUserMsgCount(conv.id)>1&&Math.random()*100>=BURST_REPLY_RATE)return;
-  ui.typingText=state.config.typingText||'正在输入';
-  if(ui.convId===conv.id){
-    ui.typing=true;ui.typingConv=conv.id;updateTyping();
+  if(force){
+    /* 主动发送/手动让对方说话：不进入窗口判定，始终回复 */
+    ui.typingText=state.config.typingText||'正在输入';
+    if(ui.convId===conv.id){ui.typing=true;ui.typingConv=conv.id;updateTyping();}
+    enqueueReply(conv,true,'manual',replyDelay());
+    return;
   }
-  /* 每条命中的回复独立排队、各自落地；其他联系人走各自通道，完全隔离。 */
-  enqueueReply(conv,!!force,force?'manual':'normal',replyDelay());
+  /* 用户普通发言：先累计到 5 秒检测窗，窗口结束时统一判定一次 */
+  openReplyCheck(conv);
 }
 /* v162 连句三档：off=仅 1 条；1-3 = 1条25%/2条45%/3条30%；2-4 = 2条25%/3条45%/4条30%。
    拼字只影响单条消息的来源，不参与条数。每条内容都是独立消息，不在一条消息内拼接多张字卡。 */
@@ -2580,6 +2663,16 @@ function reconcileBackground(){
         schedulePendingReply(cid,pending,now);
       }
     });
+  });
+  /* v164：恢复未判定的 5 秒检测窗：到期的立即判定，未到期的按剩余时间重建定时器 */
+  if(!state.replyChecks)state.replyChecks={};
+  Object.keys(state.replyChecks).forEach(cid=>{
+    const ck=state.replyChecks[cid];
+    if(!ck||ck.decided)return;
+    if(!convById(cid)){delete state.replyChecks[cid];flushSave();return;}
+    const remain=Number(ck.end)-now;
+    if(remain<=0)decideReplyCheck(cid);
+    else scheduleReplyCheckTimer(cid,remain);
   });
   updateTyping();
   /* v157：主动发送只由周期决定，页面一打开就按周期调度，与后台保活开关解耦。
@@ -3597,7 +3690,7 @@ function renderSettings(){
       quoteRateRow()+
       joinModeRow()+
       '<div class="join-hint">关闭：仅发 1 条；1-3 句：1 条 25% / 2 条 45% / 3 条 30%；2-4 句：2 条 25% / 3 条 45% / 4 条 30%。拍一拍（公共+专属）全局 8%、表情包（公共+专属）全局 20%，均作为单独消息发送，不占文字条数、不受来源概率影响</div>'+
-      '<div class="join-hint">回复判定：孤立消息（10 秒内仅此一条）100% 回复；10 秒内连续发送多条时，每条仅 15% 概率被回复，命中后在最短—最长等待时间内落地</div>'+
+      '<div class="join-hint">回复判定：孤立消息（5 秒内仅此一条）100% 回复；5 秒内连续发送多条时，每条按 15% 概率判定，如果都未命中则至少判定一条回复，判定后在最短—最长等待时间内落地</div>'+
       toggleRow('拼字发送','config.spellEnabled')+
       '<div class="join-hint">聊天来源概率：单联系人——拼字开为公共字卡 30%/公共灵感 20%/拼字 20%/完全随机 30%，拼字关为公共字卡 30%/公共灵感 30%/完全随机 40%；多联系人有专属字卡——拼字开为公共 15%/专属字卡 30%/专属灵感 15%/拼字 10%/完全随机 30%，拼字关为公共 20%/专属字卡 30%/专属灵感 20%/完全随机 30%；多联系人无专属字卡——拼字开为公共 30%/专属灵感 20%/拼字 20%/完全随机 30%，拼字关为公共 45%/专属灵感 35%/完全随机 20%。多联系人时公共灵感不抽取。某来源为空时其权重按比例分摊给其余来源</div>'+
       spellCountRow()+
@@ -3682,10 +3775,137 @@ function parseBackupText(txt,expected){
   return data;
 }
 /* 原「数据」页面整体并入设置页：作为若干 section 拼进设置页的滚动区，动作 id 全部保留，功能不变 */
+/* ------------------------------------------------- v163 统计：词汇频率 / 通话记录 */
+/* 中文停用词：统计「词汇」时剔除，避免的/了/我/你等虚词霸占前十；不影响原消息内容。 */
+const WORD_STOP=new Set(('的 了 是 在 我 你 他 她 它 我们 你们 他们 这 那 这个 那个 有 和 就 不 也 都 而 及 与 或 一个 一种 没有 不是 可以 可以吗 吗 呢 吧 啊 呀 哦 嗯 哈 呢 嘛 呗 啦 咯 么 什 怎么 什么 为什么 但是 因为 所以 如果 虽然 然后 还有 还是 或者 已经 曾经 正在 将要 现在 今天 明天 昨天 时候 知道 觉得 感觉 这个 那个 一下 一点 一些 这样 那样 这些 那些 自己 大家 我们 咱们 一个 一样 一直 一般 特别 真的 非常 好像 可能 应该 也许 大概 一定 必须 需要 想要 希望 喜欢 谢谢 好的 好吧 好的呀 嗯嗯 呵呵 哈哈 嘿嘿 呜呜 爱你 宝贝 老婆 老公 哥哥 妹妹 弟弟 姐姐 爸爸 妈妈').split(/\s+/).filter(Boolean));
+/* 中文分词：优先用浏览器原生 Intl.Segmenter（Chrome/Edge/Safari 新版本支持），
+   不支持时回退为「连续汉字按 2 字滑窗 + 连续英文数字整词」。返回词数组（已小写、去停用词）。 */
+function segmentWords(text){
+  const raw=String(text||'');
+  const tokens=[];
+  const addToken=w=>{
+    w=String(w||'').toLowerCase().trim();
+    if(!w)return;
+    if(/^[\u4e00-\u9fff]{1}$/.test(w))return; /* 单个汉字不计 */
+    if(/^[0-9]+$/.test(w))return;             /* 纯数字不计 */
+    if(/^[\s\p{P}\p{S}]+$/u.test(w))return;   /* 纯标点/符号不计 */
+    if(WORD_STOP.has(w))return;
+    tokens.push(w);
+  };
+  if(typeof Intl!=='undefined'&&typeof Intl.Segmenter==='function'){
+    try{
+      const seg=new Intl.Segmenter('zh',{granularity:'word'});
+      for(const part of seg.segment(raw)){if(part.isWordLike)addToken(part.segment);}
+      if(tokens.length)return tokens;
+    }catch(e){/* 回退 */}
+  }
+  /* 回退分词：英文/数字连续串整词，汉字串按 2 字滑窗 */
+  const chunks=raw.match(/[a-zA-Z0-9]+|[\u4e00-\u9fff]+/g)||[];
+  chunks.forEach(ch=>{
+    if(/^[a-zA-Z0-9]+$/.test(ch))addToken(ch);
+    else if(ch.length===2)addToken(ch);
+    else for(let i=0;i+2<=ch.length;i++)addToken(ch.slice(i,i+2));
+  });
+  return tokens;
+}
+/* 从全部会话消息里按自然月统计双方各自的高频词（Top10）。
+   role='user' 归为「我方」，role='other' 归为「对方」；只统计纯文字消息，
+   排除 call-end/quiz/poke/ignored 等系统提示类，以及图片/语音消息。 */
+function wordStatsByMonth(){
+  const months={};
+  const bump=(role,word,ym)=>{
+    const side=role==='user'?'me':'other';
+    const m=months[ym]||(months[ym]={me:{},other:{},meTotal:0,otherTotal:0});
+    m[side][word]=(m[side][word]||0)+1;
+    if(side==='me')m.meTotal++;else m.otherTotal++;
+  };
+  (state.conversations||[]).forEach(conv=>{
+    convMessages(conv).forEach(msg=>{
+      if(msg.type&&msg.type!=='quiz')return;   /* 系统提示/拍一拍/图片/语音不计；问卷文案计入 */
+      if(!msg.text||!String(msg.text).trim())return;
+      const d=new Date(Number(msg.ts)||0);
+      if(isNaN(d.getTime()))return;
+      const ym=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');
+      const words=segmentWords(String(msg.text));
+      if(!words.length)return;
+      words.forEach(w=>bump(msg.role,w,ym));
+    });
+  });
+  const top=(map,total)=>Object.keys(map).map(w=>({word:w,count:map[w]})).sort((a,b)=>b.count-a.count||a.word.localeCompare(b.word)).slice(0,10).map(x=>Object.assign(x,{pct:total?+(x.count/total*100).toFixed(1):0}));
+  const out={};
+  Object.keys(months).forEach(ym=>{
+    const m=months[ym];
+    out[ym]={me:top(m.me,m.meTotal),other:top(m.other,m.otherTotal),meTotal:m.meTotal,otherTotal:m.otherTotal};
+  });
+  return out;
+}
+function fmtCallDuration(sec){
+  const s=Math.max(0,Math.round(Number(sec)||0));
+  if(s<60)return s+' 秒';
+  const m=Math.floor(s/60),r=s%60;
+  if(m<60)return m+' 分'+(r?' '+r+' 秒':'');
+  return Math.floor(m/60)+' 小时'+(m%60?' '+(m%60)+' 分':'');
+}
+function fmtCallDate(ts){
+  const d=new Date(Number(ts)||0);if(isNaN(d.getTime()))return '';
+  return d.getFullYear()+'.'+String(d.getMonth()+1).padStart(2,'0')+'.'+String(d.getDate()).padStart(2,'0')+' '+fmtTime(ts);
+}
+/* 通话记录弹窗：按时间倒序，只展示已接通的通话；分页每页 30 条。 */
+function showCallLogModal(){
+  const logs=(state.callLogs||[]).slice().sort((a,b)=>b.at-a.at);
+  const per=30,pages=Math.max(1,Math.ceil(logs.length/per));
+  const page=Math.max(0,Math.min(Number(ui.callLogPage)||0,pages-1));
+  ui.callLogPage=page;
+  const slice=logs.slice(page*per,page*per+per);
+  const rows=slice.map(r=>{
+    const conv=convById(r.convId);
+    const name=conv?String(conv.name||'对方'):'已删除的联系人';
+    const dir=r.role==='incoming'?'来电':'拨出';
+    const type=r.mode==='video'?'视频':'语音';
+    return '<div class="stat-log-row"><div class="stat-log-main"><span class="stat-log-name">'+esc(name)+'</span><span class="stat-log-tag">'+type+' · '+dir+'</span></div>'+
+      '<div class="stat-log-sub"><span>'+esc(fmtCallDate(r.at))+'</span><span class="stat-log-dur">通话 '+esc(fmtCallDuration(r.duration))+'</span></div></div>';
+  }).join('');
+  const pager=pages>1?'<div class="stat-pager"><button class="mini-btn" data-act="calllog-page" data-val="'+(page-1)+'"'+(page<=0?' disabled':'')+'>上一页</button>'+
+    '<span>'+(page+1)+' / '+pages+'</span><button class="mini-btn" data-act="calllog-page" data-val="'+(page+1)+'"'+(page>=pages-1?' disabled':'')+'>下一页</button></div>':'';
+  const body=logs.length?rows+pager:'<div class="stat-empty">暂无通话记录，接通的通话会显示在这里</div>';
+  showModal('<div class="modal-card stat-modal"><h3>通话记录</h3>'+
+    '<div class="stat-subtitle">共 '+logs.length+' 次已接通通话</div>'+
+    '<div class="stat-list">'+body+'</div>'+
+    '<div class="modal-actions"><button class="btn primary" data-act="modal-close">关闭</button></div></div>');
+}
+/* 词汇频率统计弹窗：自然月切换，分别展示我方/对方各自 Top10。 */
+function showWordStatModal(){
+  const stats=wordStatsByMonth();
+  const months=Object.keys(stats).sort().reverse();
+  if(!months.length){
+    showModal('<div class="modal-card stat-modal"><h3>词汇频率统计</h3><div class="stat-empty">暂无文字消息，统计将在有聊天内容后生成</div><div class="modal-actions"><button class="btn primary" data-act="modal-close">关闭</button></div></div>');
+    return;
+  }
+  if(months.indexOf(ui.wordStatMonth)<0)ui.wordStatMonth=months[0];
+  const month=ui.wordStatMonth,data=stats[month];
+  const [y,m]=month.split('-');
+  const label=y+' 年 '+Number(m)+' 月';
+  const idx=months.indexOf(month);
+  const nav='<div class="stat-month-nav"><button class="mini-btn" data-act="wordstat-month" data-val="'+months[Math.min(idx+1,months.length-1)]+'"'+(idx>=months.length-1?' disabled':'')+'>更早</button>'+
+    '<span>'+label+'</span><button class="mini-btn" data-act="wordstat-month" data-val="'+months[Math.max(idx-1,0)]+'"'+(idx<=0?' disabled':'')+'>更新</button></div>';
+  const side=(title,total,list)=>{
+    const max=list.length?list[0].count:1;
+    const bars=list.map((x,i)=>'<div class="stat-word-row"><span class="stat-word-rank">'+(i+1)+'</span><span class="stat-word">'+esc(x.word)+'</span>'+
+      '<span class="stat-word-bar"><i style="width:'+Math.max(3,x.count/max*100).toFixed(1)+'%"></i></span><span class="stat-word-count">'+x.count+'</span></div>').join('');
+    return '<div class="stat-side"><h4>'+title+' <small>'+total+' 词</small></h4>'+(bars||'<div class="stat-empty">本月无文字消息</div>')+'</div>';
+  };
+  showModal('<div class="modal-card stat-modal stat-word-modal"><h3>词汇频率统计</h3>'+
+    nav+'<div class="stat-hint">按自然月统计双方文字消息中出现频率最高的前 10 个词汇</div>'+
+    '<div class="stat-sides">'+side('我方',data.meTotal,data.me)+side('对方',data.otherTotal,data.other)+'</div>'+
+    '<div class="modal-actions"><button class="btn primary" data-act="modal-close">关闭</button></div></div>');
+}
+
 function dataSectionsHTML(){
   const used=dataSizeBytes(),pct=Math.min(100,used/DATA_LIMIT*100);
   return '<div class="section"><h2 class="section-title">数 据 · 统 计</h2>'+
     '<div class="count-grid"><div class="count"><b>'+(state.conversations||[]).reduce((n,c)=>n+convMessages(c).length,0)+'</b><span>消息</span></div><div class="count"><b>'+(state.conversations||[]).length+'</b><span>联系人</span></div><div class="count"><b>'+state.cards.length+'</b><span>字卡</span></div></div>'+
+    '<button class="big-btn" data-act="stats-calllog">'+ic('phone',17)+'<span>通话记录</span>'+ic('chevron',16)+'</button>'+
+    '<button class="big-btn" data-act="stats-wordfreq">'+ic('cards',17)+'<span>词汇频率统计</span>'+ic('chevron',16)+'</button>'+
   '</div>'+
   '<div class="section"><h2 class="section-title">数 据 · 全 量</h2>'+
     '<button class="big-btn" data-act="export-all">导出全部数据'+ic('download',17)+'</button>'+
@@ -4480,6 +4700,10 @@ const ACTIONS={
   },
   'nav':t=>go(t.dataset.screen),
   'modal-close':()=>closeModal(),
+  'stats-calllog':()=>{ui.callLogPage=0;showCallLogModal();},
+  'calllog-page':t=>{ui.callLogPage=Math.max(0,Number(t.dataset.val)||0);showCallLogModal();},
+  'stats-wordfreq':()=>{ui.wordStatMonth='';showWordStatModal();},
+  'wordstat-month':t=>{ui.wordStatMonth=t.dataset.val||'';showWordStatModal();},
   'announcement-ack':()=>{gateDone.announcement=true;persistGateDone();announcementShown=true;closeModal();},
   'site-password-submit':t=>submitSitePassword(t&&t.closest?t.closest('.modal-card'):null),
   'confirm-yes':()=>{const f=ui.pendingConfirm;ui.pendingConfirm=null;closeModal();if(f)f();},
@@ -5144,6 +5368,8 @@ function purgeConversation(id){
   (state.letters||[]).forEach(l=>{if(l.toConvId===id)l.toConvId=fallback;});
   cardIds.forEach(cid=>ui.selected.delete(cid));
   msgIds.forEach(mid=>ui.peek.delete(mid));
+  /* v163：删除联系人时同步清理其通话记录 */
+  state.callLogs=(state.callLogs||[]).filter(r=>r.convId!==id);
   if(ui.locatedId&&msgIds.has(ui.locatedId)){clearTimeout(ui.locateTimer);ui.locateTimer=null;ui.locatedId=null;}
   if(ui.quoteTarget&&ui.quoteTarget.convId===id)ui.quoteTarget=null;
   if(ui.replyTimers[id]){

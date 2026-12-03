@@ -1,11 +1,11 @@
 /* 对话 - 离线缓存与系统通知 Service Worker */
-const SHELL_CACHE = 'duihua-shell-v162';
+const SHELL_CACHE = 'duihua-shell-v166';
 const RUNTIME_CACHE = 'duihua-runtime-v1';
 const SHELL = [
   './',
   './index.html',
-  './style.css?v=162',
-  './app.js?v=162',
+  './style.css?v=166',
+  './app.js?v=166',
   './manifest.webmanifest',
   './icon-180.png',
   './icon-192.png',
