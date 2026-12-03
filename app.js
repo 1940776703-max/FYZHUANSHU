@@ -178,7 +178,7 @@ const stamp = ()=>{const d=new Date();return d.getFullYear()+String(d.getMonth()
 function getPath(o,p){return p.split('.').reduce((a,k)=>a==null?undefined:a[k],o);}
 function setPath(o,p,v){const k=p.split('.');let a=o;for(let i=0;i<k.length-1;i++)a=a[k[i]];a[k[k.length-1]]=v;}
 const STICKER_GROUP='表情包',EMOJI_GROUP='emoji',POKE_GROUP='拍一拍文案',POKE_RATE=8,STICKER_REPLY_RATE=20;
-const BURST_WINDOW_MS=8000;    /* v170：连发判定窗口 8 秒；上一轮回复全部落地后才启动下一轮 */
+const BURST_WINDOW_MS=8000;    /* v171：连发判定窗口 8 秒；上一轮回复全部落地后才启动下一轮；新增灵感拾取开关 */
 const BURST_REPLY_RATE=15;     /* 连发判定：8 秒窗口内多条消息时，每条按 15% 概率判定是否命中；全部未命中时兜底至少回一条 */
 const JOIN_MODE_OFF='off',JOIN_MODE_1_3='1-3',JOIN_MODE_2_4='2-4';
 const DEFAULT_WORDS=['嗯','好','哈哈','知道了','稍等','可以','好的','收到','是的','不是','谢谢','对不起','没关系','在吗','来了','马上','明白了','辛苦了','不错','加油'];
@@ -482,6 +482,7 @@ function makeDefaults(){
       quoteReply:false,quoteRate:0,
       joinSentences:false,joinMode:JOIN_MODE_OFF,  /* v162：连句三档 off/1-3/2-4；joinSentences 保留仅为兼容旧存档 */
       spellEnabled:false,spellCount:'2-3',
+      inspirationEnabled:true,  /* v171：灵感拾取开关，默认开启；关闭后不再拾取、公共与专属灵感均不参与抽取 */
       notify:false,
       keepAlive:false,
       autoHangup:false,
@@ -618,6 +619,8 @@ function normalize(s){
   /* 已读不回概率固定 15%，忽略历史数据中用户自设值 */
   out.config.ignoreRate=IGNORE_RATE;
   out.config.spellEnabled=!!out.config.spellEnabled;
+  /* v171：灵感拾取默认开启；只有显式 false 才是关闭，老存档不受影响 */
+  out.config.inspirationEnabled=out.config.inspirationEnabled!==false;
   if(['1-2','2-3','3-4'].indexOf(out.config.spellCount)<0)out.config.spellCount='2-3';
   if(['text','check'].indexOf(out.config.readMode)<0)out.config.readMode='text';
   delete out.config.readText;
@@ -1635,7 +1638,8 @@ function cardPoolParts(convId){
   const cards=state.cards.filter(c=>
     (!c.owner||c.owner===ownId)&&!c.blocked&&c.group!==POKE_GROUP&&c.group!==STICKER_GROUP&&
     !blocked.has(c.group)&&!(c.owner&&c.image)&&(!c.image||c.text));
-  const insp=inspirationPool(convId).map(c=>({text:String(c.text),image:null}));
+  /* v171：灵感拾取关闭时，公共与联系人专属灵感都不进入任何抽取池（含「完全随机」与系统日记） */
+  const insp=state.config.inspirationEnabled===false?[]:inspirationPool(convId).map(c=>({text:String(c.text),image:null}));
   return {cards:cards,insp:insp};
 }
 function cardPool(convId){
@@ -1669,6 +1673,16 @@ function spellText(){
 function singleConversation(){
   return (state.conversations||[]).filter(c=>c.type!=='group').length<=1;
 }
+/* v171：灵感拾取关闭时移除灵感来源（公共 inspPublic + 联系人专属 insp），
+   并把这两项原本的权重等额平分给其余仍在参与抽取的项目，权重总和保持 100。 */
+function inspirationWeightsOff(w){
+  if(state.config.inspirationEnabled!==false)return w;
+  const out=Object.assign({},w),freed=[];
+  Object.keys(out).forEach(k=>{if(k==='insp'||k==='inspPublic'){freed.push(Number(out[k])||0);delete out[k];}});
+  const sum=freed.reduce((a,b)=>a+b,0),keys=Object.keys(out);
+  if(sum>0&&keys.length){const each=sum/keys.length;keys.forEach(k=>{out[k]=(Number(out[k])||0)+each;});}
+  return out;
+}
 function replySourceWeights(convId){
   const parts=cardPoolParts(convId);
   const ownId=replyOwnerId(convId);
@@ -1686,7 +1700,7 @@ function replySourceWeights(convId){
     /* 多位联系人但无专属字卡：公共灵感完全不抽 */
     w=spell?{pub:30,insp:20,spell:20,random:30}:{pub:45,insp:35,random:20};
   }
-  return {weights:w,parts:parts,ownId:ownId,hasOwn:hasOwn,spell:spell,single:single};
+  return {weights:inspirationWeightsOff(w),parts:parts,ownId:ownId,hasOwn:hasOwn,spell:spell,single:single};
 }
 /* v162：本函数只产出「文字」内容。拍一拍(8%)与表情包(20%)已改为在 finishReply 中各自独立
    按概率生成、作为单独消息发送，不进入文字池、不占用文字条数，故此处不再含任何 sticker 逻辑。
@@ -1697,9 +1711,11 @@ function pickCards(n,textOnly,convId){
   const publicCards=parts.cards.filter(c=>!c.owner);
   const ownCards=parts.cards.filter(c=>c.owner===ownId);
   /* v161 灵感拆成两个独立池：专属灵感=inspOwn 联系人 owner===convId 条目；公共灵感=owner 为空条目 */
-  const ownInspiration=(inspirationOwnerId(convId)?state.inspiration:[]).filter(c=>c&&String(c.text||'').trim()&&c.owner===ownId);
+  /* v171：开关关闭时公共与专属灵感池一律视为空，任何来源都不会带出灵感内容 */
+  const inspOn=state.config.inspirationEnabled!==false;
+  const ownInspiration=(inspOn&&inspirationOwnerId(convId)?state.inspiration:[]).filter(c=>c&&String(c.text||'').trim()&&c.owner===ownId);
   const inspItems=ownInspiration.map(c=>({text:String(c.text||''),image:null}));
-  const publicInspiration=(state.inspiration||[]).filter(c=>c&&!c.owner&&String(c.text||'').trim());
+  const publicInspiration=(inspOn?state.inspiration:[]).filter(c=>c&&!c.owner&&String(c.text||'').trim());
   const publicInspItems=publicInspiration.map(c=>({text:String(c.text||''),image:null}));
   /* 「完全随机」的条目来源：所有可见字卡 + 该会话可见灵感 +（拼字开时）一条拼字结果 */
   const randomItems=parts.cards.concat(parts.insp);
@@ -2808,6 +2824,8 @@ function inspirationSegments(text){
 }
 // 每条消息 15% 概率判定；命中后完全随机抽一段，内容相同不重复收录
 function captureInspiration(text,convId){
+  /* v171：手动关闭灵感拾取后，用户说过的话不再被收录为字卡（专属拾取同步停止） */
+  if(state.config.inspirationEnabled===false)return false;
   if(Math.random()*100>=INSPIRATION_RATE)return false;
   const segs=inspirationSegments(text);
   if(!segs.length)return false;
@@ -3517,9 +3535,12 @@ function renderInspiration(){
     convs.map(c=>'<button class="chip '+(ui.inspFilter===c.id?'active':'')+'" data-act="insp-filter" data-id="'+esc(c.id)+'">【'+esc(c.name||'对方')+'的专属灵感拾取】</button>').join('')+
     '</div></div>':'';
   const hint=scoped?('这里只保存「'+esc(scopedName)+'」的专属灵感拾取；与「'+esc(scopedName)+'」对话时系统只会使用这里的灵感拾取，不会使用公共或其他联系人的内容'):'系统从你发送的消息里随机拾取的完整语句，会自动用于回复';
+  /* v171：关闭后页面仍可管理已拾取条目，但明确提示不再拾取、不再抽取（含专属） */
+  const offHint=state.config.inspirationEnabled===false
+    ? '<div class="insp-hint">'+ic('bulb',15)+'<span>灵感拾取已关闭：系统不再拾取你说过的话，也不会从公共或专属灵感中抽取；以下条目仅保留供查看与删除，可在设置中重新开启。</span></div>':'';
   $('#screen-inspiration').innerHTML=
     topbar('灵感拾取')+chips+
-    '<div class="insp-hint">'+ic('bulb',15)+'<span>'+hint+'</span></div>'+
+    '<div class="insp-hint">'+ic('bulb',15)+'<span>'+hint+'</span></div>'+offHint+
     '<div class="card-list insp-list">'+(list.length?list.map(c=>
       '<div class="card-row">'+
         '<span class="insp-icon">'+ic('bulb',15)+'</span>'+
@@ -3746,6 +3767,8 @@ function renderSettings(){
       '<div class="join-hint">关闭：仅发 1 条；1-3 句：1 条 25% / 2 条 45% / 3 条 30%；2-4 句：2 条 25% / 3 条 45% / 4 条 30%。拍一拍（公共+专属）全局 8%、表情包（公共+专属）全局 20%，均作为单独消息发送，不占文字条数、不受来源概率影响</div>'+
       '<div class="join-hint">回复判定：孤立消息（8 秒内仅此一条）100% 回复；8 秒内连续发送多条时，每条按 15% 概率判定，如果都未命中则至少判定一条回复，判定后在最短—最长等待时间内落地</div>'+
       toggleRow('拼字发送','config.spellEnabled')+
+      toggleRow('灵感拾取','config.inspirationEnabled')+
+      '<div class="join-hint">关闭灵感拾取后，系统不再拾取你发送的话，公共灵感与每位联系人的专属灵感都不再参与回复/信件抽取；这两项原本的抽取权重会平均分配给其余来源。已拾取的条目仍保留，可继续查看或删除，重新开启后恢复生效。</div>'+
       '<div class="join-hint">聊天来源概率：单联系人——拼字开为公共字卡 30%/公共灵感 20%/拼字 20%/完全随机 30%，拼字关为公共字卡 30%/公共灵感 30%/完全随机 40%；多联系人有专属字卡——拼字开为公共 15%/专属字卡 30%/专属灵感 15%/拼字 10%/完全随机 30%，拼字关为公共 20%/专属字卡 30%/专属灵感 20%/完全随机 30%；多联系人无专属字卡——拼字开为公共 30%/专属灵感 20%/拼字 20%/完全随机 30%，拼字关为公共 45%/专属灵感 35%/完全随机 20%。多联系人时公共灵感不抽取。某来源为空时其权重按比例分摊给其余来源</div>'+
       spellCountRow()+
     '</div></div>'+
@@ -4016,7 +4039,7 @@ function letterReplySourceWeights(convId){
   if(single)w=spell?{pub:30,inspPublic:30,spell:20,random:20}:{pub:30,inspPublic:30,random:40};
   else if(hasOwn)w=spell?{own:30,insp:30,spell:20,random:20}:{own:30,insp:30,random:40};
   else w=spell?{pub:30,insp:30,spell:20,random:20}:{pub:30,insp:30,random:40};
-  return {weights:w,ownId:ownId,hasOwn:hasOwn,spell:spell,single:single};
+  return {weights:inspirationWeightsOff(w),ownId:ownId,hasOwn:hasOwn,spell:spell,single:single};
 }
 function letterReplyTexts(convId){
   const n=letterReplyCount();
@@ -4027,8 +4050,10 @@ function letterReplyTexts(convId){
   const pubCards=baseCards.filter(c=>!c.owner).map(c=>String(c.text).trim()).filter(Boolean);
   const ownCards=baseCards.filter(c=>c.owner===ownId).map(c=>String(c.text).trim()).filter(Boolean);
   /* 专属灵感仅 inspOwn 联系人 owner===convId 条目；公共灵感为 owner 为空条目 */
-  const ownInsp=(inspirationOwnerId(convId)?(state.inspiration||[]):[]).filter(c=>c&&String(c.text||'').trim()&&c.owner===ownId).map(c=>String(c.text).trim());
-  const pubInsp=(state.inspiration||[]).filter(c=>c&&!c.owner&&String(c.text||'').trim()).map(c=>String(c.text).trim());
+  /* v171：灵感拾取关闭时，信件回信也不再抽取公共与联系人专属灵感 */
+  const inspOn=state.config.inspirationEnabled!==false;
+  const ownInsp=(inspOn&&inspirationOwnerId(convId)?(state.inspiration||[]):[]).filter(c=>c&&String(c.text||'').trim()&&c.owner===ownId).map(c=>String(c.text).trim());
+  const pubInsp=(inspOn?(state.inspiration||[]):[]).filter(c=>c&&!c.owner&&String(c.text||'').trim()).map(c=>String(c.text).trim());
   const words=(state.spellWords&&state.spellWords.length?state.spellWords:DEFAULT_SPELL_WORDS).map(w=>String(w||'').trim()).filter(Boolean);
   /* 完全随机池：所有可见字卡(公共+专属) + 该会话可见灵感 +（拼字开时）一条拼字结果 */
   const randomItems=pubCards.concat(ownCards).concat(ownInsp).concat(pubInsp);
@@ -5748,6 +5773,11 @@ async function init(){
    与 __pickTrace 一样默认无副作用，仅被调用时才返回快照或构造测试场景。 */
 window.__rulesProbe={
   consts:()=>({BURST_WINDOW_MS,BURST_REPLY_RATE,POKE_RATE,STICKER_REPLY_RATE}),
+  inspOn:()=>state.config.inspirationEnabled!==false,
+  inspCount:()=>(state.inspiration||[]).length,
+  replyWeights:(convId)=>replySourceWeights(convId||activeConv()&&activeConv().id).weights,
+  inspPoolSize:(convId)=>cardPoolParts(convId||activeConv()&&activeConv().id).insp.length,
+  capture:(text,convId)=>captureInspiration(text,convId||activeConv()&&activeConv().id),
   roundBusy:(convId)=>replyRoundBusy(convId||activeConv()&&activeConv().id),
   check:(convId)=>{const c=state.replyChecks&&state.replyChecks[convId||activeConv()&&activeConv().id];return c?{start:c.start,end:c.end,count:c.count,decided:!!c.decided,hit:!!c.hit,waiting:!!c.waiting}:null;},
   typingFor:(convId)=>typingVisibleFor(convId||activeConv()&&activeConv().id),
@@ -5755,6 +5785,7 @@ window.__rulesProbe={
   pick:(n,convId)=>pickCards(n,true,convId||activeConv()&&activeConv().id),
   join:()=>replyCount(),
   letterWeights:(convId)=>letterReplySourceWeights(convId||activeConv()&&activeConv().id).weights,
+  letterTexts:(convId)=>letterReplyTexts(convId||activeConv()&&activeConv().id),
   setScene:o=>{
     const conv=id=>({id:id,type:'single',name:id==='ruleC1'?'甲':'乙',avatar:null,color:'#888',messages:[],background:null,inspOwn:true,memberProfiles:{}});
     state.conversations=o.multi?[conv('ruleC1'),conv('ruleC2')]:[conv('ruleC1')];
