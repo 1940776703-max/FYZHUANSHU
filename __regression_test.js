@@ -1,0 +1,476 @@
+const fs=require('fs'),vm=require('vm');
+const testMode=process.argv[2]==='test';
+
+let src=fs.readFileSync('app.js','utf8');
+const start=src.indexOf('(function(){'),end=src.lastIndexOf('})();');
+let body=src.slice(start+'(function(){'.length,end);
+body=body.replace(/\ninit\(\);\s*$/,'');
+
+function makeStyle(){const o={};o.setProperty=(k,v)=>{o[k]=String(v)};o.removeProperty=k=>{delete o[k]};return o;}
+function el(tag){
+  const classes=new Set(),attrs={};
+  const o={tagName:tag,innerHTML:'',__inserted:'',style:makeStyle(),dataset:{},children:[],
+    classList:{add(c){classes.add(c)},remove(c){classes.delete(c)},toggle(c,on){if(on===undefined){classes.has(c)?classes.delete(c):classes.add(c)}else{on?classes.add(c):classes.delete(c)}},contains(c){return classes.has(c)}},
+    addEventListener(){},removeEventListener(){},setAttribute(k,v){attrs[k]=String(v)},removeAttribute(k){delete attrs[k]},
+    getAttribute(k){return Object.prototype.hasOwnProperty.call(attrs,k)?attrs[k]:null},appendChild(c){this.children.push(c);return c},insertBefore(c){this.children.push(c);return c},
+    insertAdjacentHTML(pos,html){this.__inserted+=html;this.innerHTML+=html;},
+    remove(){},querySelector(){return null},querySelectorAll(){return []},
+    closest(){return null},focus(){},setSelectionRange(){},scrollTop:0,scrollHeight:100,clientHeight:100};
+  return o;
+}
+const chatBg=el('div'),chatScroll=el('div'),draft=el('textarea'),screenChat=el('div'),typingBar=el('div');
+chatBg.id='chat-bg';chatScroll.id='chat-scroll';draft.id='draft';screenChat.id='screen-chat';typingBar.id='typing-bar';
+const modalRoot=el('div'),toastRoot=el('div'),screenLetters=el('div'),appEl=el('div'),callRoot=el('div'),fileInput=el('div'),splashEl=el('div');
+screenLetters.id='screen-letters';
+const byId={'chat-bg':chatBg,'chat-scroll':chatScroll,'draft':draft,'screen-chat':screenChat,'typing-bar':typingBar,'modal-root':modalRoot,'toast-root':toastRoot,'screen-letters':screenLetters,'app':appEl,'call-root':callRoot,'file-input':fileInput,'splash':splashEl};
+const document={querySelector:s=>s&&s[0]==='#'?(byId[s.slice(1)]||null):null,querySelectorAll:()=>[],
+  addEventListener(){},activeElement:draft,documentElement:el('html'),body:el('body'),head:el('head'),createElement:el};
+const store={};
+const ls={getItem:k=>store[k]||null,setItem:(k,v)=>{store[k]=String(v)},removeItem:k=>{delete store[k]}};
+const location={search:testMode?'?test=1':'',hash:'#conversations',href:'http://localhost/index.html'};
+const window={document,location,navigator:{userAgent:'node',wakeLock:null},matchMedia:()=>({matches:false,addEventListener(){},addListener(){}}),
+  addEventListener(){},requestAnimationFrame:()=>0,indexedDB:undefined,innerWidth:400};
+window.window=window;
+const context={window,document,location,screenLetters,localStorage:ls,sessionStorage:ls,navigator:window.navigator,
+  setTimeout,clearTimeout,setInterval,clearInterval,requestAnimationFrame:window.requestAnimationFrame,
+  console,URL,Blob:function(){},FileReader:function(){},Date,Math,JSON,Set,Map,Array,Object,String,Number,Boolean,Promise,RegExp,Error,parseInt,parseFloat,isNaN};
+vm.createContext(context);
+
+body+=`
+globalThis.__harness={
+  state:()=>state,
+  ui:()=>ui,
+  setup:()=>{
+    state.cards=[];state.groups=[{name:'默认',blocked:false},{name:'表情包',blocked:false},{name:'emoji',blocked:false},{name:'拍一拍文案',blocked:false}];
+    state.conversations=[{id:'c1',type:'single',name:'甲',messages:[],inspOwn:false,background:null}];
+    state.spellWords=['测试词'];state.config.spellEnabled=false;state.config.inspirationEnabled=true;
+    state.replyChecks={};ui.replyCheckTimers={};ui.screen='chat';ui.convId='c1';
+  },
+  diary:()=>systemDiaryText('c1'),
+  parts:()=>cardPoolParts('c1'),
+  weights:()=>replySourceWeights('c1').weights,
+  clearTimers:()=>{ui.replyCheckTimers.c1=setTimeout(()=>{},99999);state.replyChecks.c1={decided:false};clearRuntimeTimers();return {timers:Object.keys(ui.replyCheckTimers).length,checks:Object.keys(state.replyChecks).length};},
+  append:(msg,conv)=>appendUserMessageDOM(msg,conv),
+  screen:(v)=>{ui.screen=v;},
+  appearance:()=>applyAppearance(),
+  html:(m)=>messageHTML(m),
+  palettes:()=>PALETTES,
+  normalize:()=>{state=normalize(state);return state;},
+  todayKey:()=>todayKey(),
+  otherDiaryCount:(key,convId)=>otherDiaryCount(key,convId),
+  probe:()=>window.__rulesProbe,
+  quizReset:()=>{state.quizLibrary=[];ui.quizDraft=null;ui.quizEditingId=null;},
+  quizEditorHTML:()=>quizEditorHTML(),
+  quizLibraryHTML:()=>quizLibraryHTML(),
+  quizDraft:()=>ui.quizDraft,
+  editingId:()=>ui.quizEditingId,
+  setQuizDraft:(d)=>{ui.quizDraft=d;},
+  openQuiz:()=>openQuizEditor(),
+  quizSave:()=>saveDraftToLibrary(),
+  quizUse:(id)=>loadQuizFromLibrary(id),
+  quizEdit:(id)=>loadQuizFromLibrary(id,true),
+  quizDelete:(id)=>{deleteQuizFromLibrary(id);const f=ui.pendingConfirm;ui.pendingConfirm=null;if(f)f();},
+  lettersReset:()=>{
+    state.letters=[];state.letterUnread=0;state.letterDrafts={};state.letterProactive={};
+    ui.letterView='list';ui.letterActiveId=null;ui.letterComposeOpen=false;ui.letterReplyTo=null;ui.letterDraft=null;ui.letterQuoteExpanded=false;ui.letterTimers={};
+    state.config.notifySoundEnabled=false;state.config.notify=false;
+  },
+  letterHTML:()=>{renderLetters();return screenLetters.innerHTML;},
+  composeHTML:()=>letterComposeInnerHTML(),
+  inboxHTML:()=>letterInboxListHTML(),
+  incomingHTML:(id)=>{const l=(state.letters||[]).find(x=>x.id===id);return l?letterIncomingThreadHTML(l):'';},
+  sendProactive:(cid)=>sendProactiveLetter(cid),
+  proactive:(cid)=>state.letterProactive&&state.letterProactive[cid],
+  startCycle:(cid,at)=>startNextProactiveCycle(cid,at),
+  markLetterRead:(id)=>markLetterRead(id),
+  reconcileLetters:()=>reconcileLetters(),
+  letterTexts:(cid)=>letterReplyTexts(cid),
+  act:(name,t)=>ACTIONS[name](t||{dataset:{}}),
+  setLetterUI:(o)=>Object.assign(ui,o),
+  passwordGateHTML:()=>{showPasswordGate();const r=$('#modal-root');return r.innerHTML;},
+  passwordMode:()=>$('#modal-root').classList.contains('password-mode'),
+  announcementHTML:()=>{showAnnouncement();const r=$('#modal-root');return r.innerHTML;},
+  submitPassword:ok=>{const box={querySelector:s=>s==='[data-role=site-password]'?{value:ok?'261129':'bad',focus(){}}:(s==='[data-role=site-password-error]'?{}:null)};submitSitePassword(box);},
+  resetGate:()=>{siteUnlocked=false;gateDone.password=false;gateDone.announcement=false;announcementShown=false;},
+  normalModal:()=>showModal('<div class="modal-card">普通弹窗</div>'),
+  closeModal:()=>closeModal(),
+  inertState:()=>{const a=$('#app'),c=$('#call-root');return {app:a&&a.getAttribute('inert'),call:c&&c.getAttribute('inert')};},
+  focusTrap:e=>gateFocusTrap(e),
+  compileBubble:(raw,scope)=>compileBubbleCSS(raw,scope),
+  purge:(id)=>purgeConversation(id),
+  nextDiarySlot:(day)=>nextDiarySlotMs(day),
+  normalizeMessages:(list)=>normalizeMessages(list),
+  safeImageSrc:v=>safeImageSrc(v),
+  safeMediaSrc:v=>safeMediaSrc(v)
+};
+`;
+vm.runInContext(body,context,{filename:'app.js'});
+const h=context.__harness;
+let pass=0,fail=0;
+function check(name,ok,extra){console.log((ok?'PASS  ':'FAIL  ')+name+(extra?'  '+extra:''));ok?pass++:fail++;}
+
+h.setup();
+h.state().inspiration=[{id:'x1',text:'DIARY_MARKER',owner:null}];
+let on=0;for(let i=0;i<200;i++)if(h.diary()==='DIARY_MARKER')on++;
+check('灵感开关开启时日记抽取灵感',on===200,'命中 '+on+'/200');
+h.state().config.inspirationEnabled=false;
+let leak=0;for(let i=0;i<200;i++)if(h.diary()==='DIARY_MARKER')leak++;
+check('灵感开关关闭后日记不再抽取灵感',leak===0,'泄漏 '+leak+'/200');
+check('关闭后日记池确实为空',h.parts().insp.length===0);
+const wOff=h.weights();
+check('关闭后权重表无 insp/inspPublic 键',!('insp' in wOff)&&!('inspPublic' in wOff),JSON.stringify(wOff));
+check('关闭后权重总和仍为100',Math.abs(Object.values(wOff).reduce((a,b)=>a+b,0)-100)<0.001);
+
+h.setup();
+const ct=h.clearTimers();
+check('clearRuntimeTimers 清空 replyCheckTimers 与 replyChecks',ct.timers===0&&ct.checks===0,JSON.stringify(ct));
+
+h.setup();
+const conv=h.state().conversations[0];
+const msg={id:'m1',role:'user',text:'增量测试',ts:Date.now()};
+const appended=h.append(msg,conv);
+check('聊天页走增量追加路径',appended===true);
+check('增量追加写入消息节点',chatBg.__inserted.includes('data-msg="m1"'),'长度 '+chatBg.__inserted.length);
+check('增量追加未重建整条消息列表',chatBg.__inserted.indexOf('chat-scroll')<0);
+h.screen('conversations');
+check('非聊天页回退到全量渲染',h.append({id:'m2',role:'user',text:'x',ts:Date.now()},conv)===false);
+
+h.setup();
+const conv2=h.state().conversations[0];
+conv2.messages.push({id:'old1',role:'other',text:'很早以前',ts:Date.now()-40*60000});
+const m3={id:'m3',role:'user',text:'新消息',ts:Date.now()};
+conv2.messages.push(m3);
+chatBg.__inserted='';
+h.append(m3,conv2);
+check('增量路径插入 ≥30 分钟时间分割线',chatBg.__inserted.includes('chat-divider'));
+const m4={id:'m4',role:'user',text:'新消息2',ts:Date.now()};
+conv2.messages.push(m4);
+chatBg.__inserted='';
+h.append(m4,conv2);
+check('短间隔不插入时间分割线',!chatBg.__inserted.includes('chat-divider'));
+
+h.setup();
+const root=document.documentElement;
+check('参考图 8 种莫兰迪配色齐全',h.palettes().length===8&&new Set(h.palettes().map(x=>x.id)).size===8);
+h.state().config.theme='light';h.state().config.palette='graypink';h.appearance();
+check('浅色配色覆盖顶栏/底栏/外层背景',root.style['--bg']==='#F3E8E8'&&root.style['--surface']==='#F3E8E8'&&root.style['--outer']==='#E4C8CA',JSON.stringify({bg:root.style['--bg'],surface:root.style['--surface'],outer:root.style['--outer']}));
+check('对方气泡恒白、我方气泡跟随配色',root.style['--bubble-theirs']==='#ffffff'&&root.style['--bubble-mine']==='#846464',JSON.stringify({theirs:root.style['--bubble-theirs'],mine:root.style['--bubble-mine']}));
+const cssText=fs.readFileSync('style.css','utf8');
+check('iMessage 气泡尾巴用单层 clip-path 且无交叉线',
+  cssText.includes('border-radius:18px')&&cssText.includes('.msg-in .bubble{border-bottom-left-radius:7px}')&&
+  cssText.includes('clip-path:polygon(100% 0,100% 100%,0 100%)')&&
+  cssText.includes('clip-path:polygon(0 0,100% 100%,0 100%)')&&
+  !cssText.includes('box-sizing:content-box;border-style:solid')&&
+  cssText.includes(':root.custom-bubble .bubble:after{display:none}')&&cssText.includes(':root.palette-active .mine .bubble{color:#fff'));
+check('提示文字用加深实色并进入配色模式',root.style['--muted']==='#6b5151'&&root.classList.contains('palette-active')===true,root.style['--muted']);
+h.state().config.theme='dark';h.appearance();
+check('暗黑模式不写入任何配色变量',root.dataset.theme==='dark'&&!root.style['--bg']&&!root.style['--bubble-mine']&&!root.style['--accent']&&!root.classList.contains('palette-active'));
+h.state().config.theme='light';h.state().config.palette='default';h.appearance();
+check('默认配色清除全部覆盖变量',root.dataset.theme==='light'&&!root.style['--bg']&&!root.style['--outer']&&!root.style['--accent']&&!root.classList.contains('palette-active'));
+h.state().config.palette='not-a-palette';
+check('非法配色值归一化回退默认',h.normalize().config.palette==='default');
+check('设置页与样式表含配色入口',src.includes('data-act="palette-set"')&&fs.readFileSync('style.css','utf8').includes('.palette-grid'));
+
+const p=h.probe();
+check('只读探针方法可用',typeof p.consts==='function'&&typeof p.replyWeights==='function');
+
+/* v178：时间戳移到头像下方居中 */
+h.setup();
+const msgSample={id:'tm1',role:'user',text:'测试',ts:Date.now(),received:true,read:true};
+const htmlAvatar=h.html(msgSample);
+const avPos=htmlAvatar.indexOf('class="avatar-col"'),bodyPos=htmlAvatar.indexOf('class="msg-body');
+check('头像开启时时间戳进入头像列并在头像下方',
+  avPos>=0&&avPos<bodyPos&&htmlAvatar.slice(avPos,bodyPos).includes('class="ts"')&&
+  !/class="meta[^"]*">[\s\S]*?class="ts"/.test(htmlAvatar.slice(bodyPos)),htmlAvatar.slice(avPos,bodyPos));
+check('头像列与气泡下方戳共用 CSS 变量',cssText.includes('.avatar-col{display:flex;flex-direction:column;align-items:center;gap:2px;flex:none}')&&cssText.includes('.chat-canvas .avatar-col .ts,')&&cssText.includes('color:#000!important'));
+h.state().config.showAvatar=false;
+const htmlNoAvatar=h.html(msgSample);
+check('头像关闭时时间戳回退到气泡下方 meta',
+  !htmlNoAvatar.includes('avatar-col')&&/class="meta timestamp message-time">[\s\S]*?class="ts"/.test(htmlNoAvatar));
+h.state().config.showAvatar=true;
+check('注入层保护新位置的戳颜色',src.includes("root+' .msg .avatar-col .ts'"));
+/* v179：头像列时间戳与已读共用 --meta-fs，字号一致 */
+check('时间戳字号与已读共用 --meta-fs',
+  cssText.includes('--meta-fs:9px')&&
+  cssText.includes('.avatar-col .ts{line-height:1.2;font-size:var(--meta-fs)}')&&
+  cssText.includes('font-size:var(--meta-fs);color:var(--muted)'));
+/* v180：问卷库 */
+h.quizReset();
+check('问卷库初始为空且无预置问卷',
+  Array.isArray(h.state().quizLibrary)&&h.state().quizLibrary.length===0&&
+  h.quizLibraryHTML().includes('问卷库还是空的'));
+h.openQuiz();
+check('新建问卷右上角有问卷库入口',
+  h.quizEditorHTML().includes('data-act="quiz-library"')&&h.quizEditorHTML().includes('quiz-lib-entry'));
+h.setQuizDraft({title:'上次的问题',type:'multiple',options:['选项甲','选项乙','选项丙']});
+h.openQuiz();
+check('重新打开问卷保留上一次问题与选项',
+  h.quizDraft().title==='上次的问题'&&h.quizDraft().type==='multiple'&&h.quizDraft().options.length===3);
+h.quizSave();
+const lib=h.state().quizLibrary;
+check('保存当前问卷入库且字段完整',
+  lib.length===1&&lib[0].title==='上次的问题'&&lib[0].type==='multiple'&&lib[0].options.length===3&&!!lib[0].id);
+check('问卷库列表展示已存问卷',
+  h.quizLibraryHTML().includes('上次的问题')&&h.quizLibraryHTML().includes('多选 · 3 个选项')&&
+  h.quizLibraryHTML().includes('data-act="quiz-lib-use"'));
+h.setQuizDraft({title:'临时改动',type:'single',options:['X','Y']});
+h.quizUse(lib[0].id);
+check('从问卷库载入恢复原问题与选项',
+  h.quizDraft().title==='上次的问题'&&h.quizDraft().type==='multiple'&&h.quizDraft().options.length===3);
+h.normalize();
+check('normalize 保留问卷库条目（刷新后仍在）',
+  h.state().quizLibrary.length===1&&h.state().quizLibrary[0].title==='上次的问题');
+h.state().quizLibrary.push({title:'',options:['a','b']});
+h.state().quizLibrary.push({title:'合法问卷',options:['仅一项']});
+h.normalize();
+check('normalize 过滤空标题与选项不足两项的问卷',h.state().quizLibrary.length===1&&h.state().quizLibrary[0].title==='上次的问题');
+h.quizDelete(h.state().quizLibrary[0].id);
+check('删除问卷后库恢复为空',h.state().quizLibrary.length===0&&h.quizLibraryHTML().includes('问卷库还是空的'));
+h.state().quizLibrary=undefined;
+h.normalize();
+check('老存档无问卷库字段时为空库',Array.isArray(h.state().quizLibrary)&&h.state().quizLibrary.length===0);
+
+/* v181：保存按钮位置、清空草稿移除、二次编辑 */
+h.quizReset();
+h.setQuizDraft({title:'按钮位置测试',type:'single',options:['甲','乙']});
+const edHtml=h.quizEditorHTML();
+check('保存问卷按钮位于添加选项下方且不再在问卷库弹窗',
+  edHtml.indexOf('data-act="quiz-opt-add"')<edHtml.indexOf('data-act="quiz-lib-save"')&&
+  !!h.quizEditorHTML().includes('quiz-editor-save')&&
+  !h.quizLibraryHTML().includes('data-act="quiz-lib-save"'));
+check('清空草稿按钮已删除',
+  !h.quizEditorHTML().includes('quiz-lib-clear')&&!h.quizLibraryHTML().includes('quiz-lib-clear')&&
+  !src.includes('clearQuizDraft'));
+h.quizSave();
+const editLib=h.state().quizLibrary;
+check('保存后停留在编辑器而非跳到问卷库',h.quizEditorHTML().includes('quiz-editor-save'));
+const editId=editLib[0].id;
+const libWithEdit=h.quizLibraryHTML();
+check('问卷库每条问卷有铅笔编辑按钮',libWithEdit.includes('data-act="quiz-lib-edit"')&&libWithEdit.includes('quiz-lib-edit'));
+h.quizEdit(editId);
+check('点编辑进入编辑模式且按钮变为保存修改',
+  h.editingId()===editId&&h.quizEditorHTML().includes('编辑问卷')&&
+  h.quizEditorHTML().includes('保存修改')&&!h.quizEditorHTML().includes('>新建问卷</h3>'));
+h.setQuizDraft({title:'二次编辑后的问题',type:'multiple',options:['甲','乙','丙']});
+h.quizSave();
+check('二次编辑保存更新原条目而不新增重复',
+  h.state().quizLibrary.length===1&&
+  h.state().quizLibrary[0].id===editId&&
+  h.state().quizLibrary[0].title==='二次编辑后的问题'&&
+  h.state().quizLibrary[0].type==='multiple'&&
+  h.state().quizLibrary[0].options.length===3);
+check('保存修改后退出编辑模式',h.editingId()===null&&h.quizEditorHTML().includes('新建问卷'));
+h.quizEdit(editId);
+h.quizDelete(editId);
+check('删除编辑中的问卷会清除编辑模式',h.editingId()===null&&h.state().quizLibrary.length===0);
+
+/* v182：日历心情小记 convId 保留与每人每天 5 条上限 */
+const dKey=h.todayKey();
+h.state().conversations=[{id:'dA',type:'single',name:'甲',messages:[],inspOwn:false,background:null},{id:'dB',type:'single',name:'乙',messages:[],inspOwn:false,background:null}];
+h.state().diary={};
+h.state().diary[dKey]={quota:5,slots:[10,310,610,910,1210],entries:[]};
+for(let i=0;i<5;i++)h.state().diary[dKey].entries.push({id:'da'+i,who:'other',convId:'dA',emoji:'😎',status:'心动',text:'甲',ts:1000+i});
+for(let i=0;i<5;i++)h.state().diary[dKey].entries.push({id:'db'+i,who:'other',convId:'dB',emoji:'😊',status:'开心',text:'乙',ts:2000+i});
+h.normalize();
+check('normalize 保留日记条目的 convId（多联系人不再合并）',
+  h.otherDiaryCount(dKey,'dA')===5&&h.otherDiaryCount(dKey,'dB')===5);
+/* 历史坏存档：全部条目 convId 丢失，被归到首位；normalize 应按联系人裁剪到 5 */
+h.state().diary[dKey].entries.forEach(e=>{e.convId=null;});
+h.normalize();
+check('历史丢失 convId 的日记按上限裁剪且不再超 5 次',
+  h.otherDiaryCount(dKey,'dA')<=5&&h.otherDiaryCount(dKey,'dB')<=5&&
+  h.state().diary[dKey].entries.length<=5);
+/* 我方小记同样受 5 条上限约束 */
+h.state().diary[dKey].entries=[];
+for(let i=0;i<9;i++)h.state().diary[dKey].entries.push({id:'self'+i,who:'self',convId:'dA',emoji:'😎',status:'开心',text:'',ts:3000+i});
+h.normalize();
+check('我方小记按 5 条上限裁剪',
+  h.state().diary[dKey].entries.filter(e=>e.who==='self').length===5);
+
+/* v183：书信左右分区、系统主动寄信、查看状态、回信与归档 */
+h.state().conversations=[
+  {id:'c1',type:'single',name:'甲',messages:[],inspOwn:false,background:null},
+  {id:'c2',type:'single',name:'乙',messages:[],inspOwn:false,background:null}
+];
+h.state().cards=[{id:'lc1',text:'字卡甲',image:null,group:'默认',createdAt:1,blocked:false}];
+h.state().inspiration=[];h.state().spellWords=[];
+h.lettersReset();
+const splitHTML=h.letterHTML();
+check('书信页固定左右分区（左写信右收信）',
+  splitHTML.includes('letter-pane-compose')&&splitHTML.includes('letter-pane-inbox')&&
+  splitHTML.includes('>写 信<')&&splitHTML.includes('>收 信<'));
+h.setLetterUI({letterComposeOpen:false});
+check('写信引导区已去掉开始写信按钮且顶栏写信入口保留',
+  !h.composeHTML().includes('开始写信')&&h.letterHTML().includes('data-act="letter-compose"'));
+check('收信区空列表不再显示「还没有信件」',
+  h.state().letters.length===0&&!h.inboxHTML().includes('还没有信件')&&h.inboxHTML().includes('收 信'));
+h.setLetterUI({letterComposeOpen:true});
+check('写信表单留在左栏且右栏收信区独立存在',
+  h.composeHTML().includes('data-role="letter-text"')&&h.letterHTML().includes('letter-inbox-scroll'));
+h.setLetterUI({letterComposeOpen:false,letterView:'list',letterActiveId:null});
+const savedCards=h.state().cards;
+h.state().cards=[];
+const emptyTexts=h.letterTexts('c1');
+h.state().cards=savedCards;
+check('字卡池为空时来信仍保持 10–20 条',emptyTexts.length>=10&&emptyTexts.length<=20);
+const demoTexts=h.letterTexts('c1');
+check('系统来信抽取 10–20 条字卡（与回信共用函数）',
+  demoTexts.length>=10&&demoTexts.length<=20);
+const incoming=h.sendProactive('c1');
+check('系统按周期生成一封纯文字来信',
+  !!incoming&&incoming.role==='system'&&incoming.kind==='proactive'&&
+  incoming.toConvId==='c1'&&incoming.count>=10&&incoming.count<=20&&!incoming.read&&!incoming.toId);
+check('未查看的来信右上角标注未查看',h.inboxHTML().includes('未查看'));
+const pBefore=h.proactive('c1');
+check('未查看期间不叠加新来信',!!pBefore&&pBefore.pending===true&&pBefore.nextAt===0);
+h.markLetterRead(incoming.id);
+const pAfter=h.proactive('c1');
+check('查看后标记已查看并隔 3 天开启新寄信周期',
+  incoming.read===true&&h.incomingHTML(incoming.id).includes('已查看')&&
+  Math.abs(pAfter.cycleStartAt-(Date.now()+3*24*60*60*1000))<5000&&
+  pAfter.nextAt>=pAfter.cycleStartAt&&pAfter.nextAt<=pAfter.cycleStartAt+3*24*60*60*1000+1);
+h.act('letter-incoming-reply',{dataset:{id:incoming.id}});
+check('对来信回信会切到左栏并锁定来源来信',
+  h.ui().letterReplyTo===incoming.id&&h.ui().letterComposeOpen===true&&h.composeHTML().includes('回信 ·'));
+h.setLetterUI({letterDraft:[{t:'text',v:'我的回信'}]});
+h.act('letter-save');
+const myReply=h.state().letters.find(l=>l.role==='user'&&l.replyTo===incoming.id);
+check('回信记录来源来信与往来线程',
+  !!myReply&&myReply.threadId===incoming.id&&myReply.blocks[0].v==='我的回信');
+h.act('letter-incoming-archive');
+check('已存档来信终止整条往来线程',
+  incoming.archived===true&&incoming.read===true&&myReply.archived===true&&myReply.replyAt===0&&h.ui().letterView==='list');
+h.proactive('c1').cycleStartAt=123456;
+h.normalize();
+check('normalize 保留系统寄信周期与来信查看状态',
+  h.proactive('c1').cycleStartAt===123456&&
+  h.state().letters.some(l=>l.kind==='proactive'&&l.read===true&&l.archived===true));
+
+const splashHTML=fs.readFileSync('index.html','utf8'),splashCSS=fs.readFileSync('style.css','utf8');
+check('启动页 F·Y 下方新增居中小字 tagline',
+  splashHTML.includes('<div class="splash-tagline">科学解释不清的事情就交给爱吧</div>')&&
+  splashHTML.indexOf('splash-tagline')>splashHTML.indexOf('splash-word')&&
+  splashCSS.includes('.splash-tagline{')&&splashCSS.includes('font-size:11px'));
+const gateHTML=h.passwordGateHTML(),gateCSS=fs.readFileSync('style.css','utf8');
+check('网站密码界面使用全屏白底门禁样式',
+  gateHTML.includes('modal-card password-gate')&&gateHTML.includes('网站密码')&&
+  gateHTML.includes('请输入密码后进入')&&h.passwordMode()&&
+  /#modal-root\.password-mode\{[^}]*background:#ffffff/.test(gateCSS)&&
+  /\.password-gate,\.announcement-gate\{[^}]*height:100%/.test(gateCSS));
+const appStatic=fs.readFileSync('app.js','utf8');
+check('网站密码弹窗改到开屏动画结束后触发',
+  appStatic.includes('const afterSplash=()=>{showPasswordGate();showAnnouncement();};')&&
+  appStatic.includes('startSplash(afterSplash)')&&
+  !/showPasswordGate\(\);\s*\/\* 主题切换重建时跳过开屏动画/.test(appStatic));
+
+/* v189 高：全屏白底只用于密码与开屏公告，普通弹窗照旧且不残留门禁层级 */
+h.resetGate();
+h.passwordGateHTML();
+const pwInert=h.inertState();
+check('密码门禁期间背景容器 inert 且层级最高',
+  h.passwordMode()&&modalRoot.style.zIndex==='999'&&pwInert.app===''&&pwInert.call===''&&
+  appEl.getAttribute('aria-hidden')==='true');
+h.submitPassword(false);
+check('密码错误时不会解锁也不会移除门禁',h.passwordMode()&&!h.state().letterUnread&&true);
+h.submitPassword(true);
+check('密码正确后公告弹窗沿用全屏门禁且层级保持',h.passwordMode()&&modalRoot.innerHTML.includes('announcement-gate'));
+h.act('announcement-ack');
+check('确认公告后同步移除门禁样式与层级、恢复背景可聚焦',
+  !h.passwordMode()&&modalRoot.style.zIndex===''&&appEl.getAttribute('inert')===null&&appEl.getAttribute('aria-hidden')===null);
+h.normalModal();
+check('普通弹窗不使用全屏白底样式',
+  !h.passwordMode()&&modalRoot.style.zIndex===''&&modalRoot.innerHTML.includes('普通弹窗')&&!modalRoot.innerHTML.includes('password-gate'));
+h.closeModal();
+/* 焦点陷阱：门禁开启时 Escape 与 Tab 被拦截，背景不会拿到焦点 */
+h.resetGate();h.passwordGateHTML();
+let prevented=0;
+h.focusTrap({key:'Escape',preventDefault(){prevented++;}});
+h.focusTrap({key:'Tab',preventDefault(){prevented++;}});
+check('门禁焦点陷阱拦截 Escape/Tab，防止焦点落到背景',prevented>=2&&h.passwordMode());
+h.closeModal();h.resetGate();
+
+/* v189 中：普通系统回信不重置主动寄信周期；读回信只标记已读 */
+h.lettersReset();
+h.state().conversations=[{id:'c1',type:'single',name:'甲',messages:[],inspOwn:false,background:null}];
+const pro1=h.sendProactive('c1');
+const cycleBefore=h.proactive('c1').cycleStartAt;
+h.state().letters.push({id:'r1',role:'system',kind:'reply',threadId:pro1.id,toId:pro1.id,toConvId:'c1',text:'回信',count:10,ts:Date.now(),read:false,archived:false});
+h.markLetterRead('r1');
+check('读取普通系统回信不会重置主动寄信周期',
+  h.proactive('c1').cycleStartAt===cycleBefore&&h.state().letters.find(x=>x.id==='r1').read===true);
+/* 未查看的主动来信直接存档：周期仍刷新，不再卡死 */
+h.lettersReset();
+const pro2=h.sendProactive('c1');
+h.setLetterUI({letterActiveId:pro2.id,letterView:'incoming'});
+h.act('letter-incoming-archive');
+const cycleAfter=h.proactive('c1');
+check('未查看主动来信存档后主动周期照常刷新',
+  pro2.archived===true&&pro2.read===true&&cycleAfter.pending===false&&
+  cycleAfter.cycleStartAt>Date.now()+2*24*60*60*1000&&cycleAfter.nextAt>cycleAfter.cycleStartAt);
+/* 每位联系人各自独立寄信判定 */
+h.lettersReset();
+h.state().conversations=[
+  {id:'c1',type:'single',name:'甲',messages:[],inspOwn:false,background:null},
+  {id:'c2',type:'single',name:'乙',messages:[],inspOwn:false,background:null}
+];
+h.reconcileLetters();
+const pa=h.sendProactive('c1');
+check('不同联系人各自独立计算寄信周期，互不阻塞',
+  !!pa&&!!h.proactive('c1')&&!!h.proactive('c2')&&h.proactive('c1')!==h.proactive('c2')&&
+  h.state().letters.filter(l=>l.kind==='proactive').length===1);
+
+/* v189 低：删除联系人清除其全部数据 */
+h.state().conversations=[
+  {id:'c1',type:'single',name:'甲',messages:[],inspOwn:false,background:null},
+  {id:'c2',type:'single',name:'乙',messages:[],inspOwn:false,background:null}
+];
+h.lettersReset();
+h.state().letters=[{id:'L1',role:'system',kind:'proactive',toConvId:'c1',text:'x',ts:1,read:false,archived:false},{id:'L2',role:'system',kind:'proactive',toConvId:'c2',text:'y',ts:2,read:false,archived:false}];
+h.state().letterProactive={c1:{cycleStartAt:1,nextAt:0,pending:true},c2:{cycleStartAt:2,nextAt:0,pending:true}};
+h.state().letterDrafts={c1:{blocks:[{t:'text',v:'草稿'}],ts:1},c2:{blocks:[{t:'text',v:'草稿'}],ts:2}};
+h.state().diary={[h.todayKey()]:{quota:5,slots:[],entries:[{id:'e1',who:'other',convId:'c1',ts:1},{id:'e2',who:'other',convId:'c2',ts:2}]}};
+h.purge('c1');
+check('删除联系人后其信件/周期/草稿/日记全部清除，其他联系人不受影响',
+  !h.state().conversations.some(c=>c.id==='c1')&&h.state().letters.length===1&&h.state().letters[0].toConvId==='c2'&&
+  !h.state().letterProactive.c1&&!h.state().letterDrafts.c1&&!!h.state().letterProactive.c2&&
+  h.state().diary[h.todayKey()].entries.length===1&&h.state().diary[h.todayKey()].entries[0].convId==='c2');
+/* 规则：normalize 也清除已删联系人的残留数据 */
+h.state().letters.push({id:'L3',role:'system',kind:'proactive',toConvId:'ghost',text:'z',ts:3,read:false,archived:false});
+h.normalize();
+check('normalize 清除失效联系人信件并同步未读数',h.state().letters.every(l=>['c2'].includes(l.toConvId)));
+
+/* v189 低：自定义气泡关键帧/字体加前缀作用域 */
+const scoped=h.compileBubble('@keyframes rise{0%{opacity:0}100%{opacity:1}}@font-face{font-family:MyFont;src:local(x)}.b{animation:rise 1s;font-family:MyFont}','.chat-canvas');
+check('自定义气泡 @keyframes/@font-face 加唯一前缀并改写引用',
+  scoped.includes('@keyframes fybub-rise')&&scoped.includes('font-family:fybub-MyFont')&&
+  scoped.includes('animation:fybub-rise 1s')&&!scoped.includes('@keyframes rise{')&&!scoped.includes('animation:rise'));
+
+/* v189 其他：消息排序与上限、远程资源限制、缩放与层级 */
+h.setup();
+const rawMsgs=[{id:'n1',role:'other',text:'new',ts:2000},{id:'n2',role:'user',text:'old',ts:1000}];
+const sorted=h.normalizeMessages(rawMsgs);
+check('normalizeMessages 按时间升序稳定排序',sorted[0].id==='n2'&&sorted[1].id==='n1');
+check('备份仅允许本地图片/媒体，禁止远程 URL',
+  h.safeImageSrc('https://example.com/a.png')===null&&h.safeMediaSrc('http://example.com/a.mp3')===null&&
+  h.safeImageSrc('data:image/png;base64,AA')==='data:image/png;base64,AA');
+check('页面允许双指缩放',!splashHTML.includes('user-scalable=no')&&!splashHTML.includes('maximum-scale=1'));
+check('通话缩略窗层级低于普通弹窗',/call-root\.mini\{z-index:110/.test(gateCSS));
+/* 日记按联系人独立调度：一位刚写不该拖慢其他联系人 */
+h.state().conversations=[
+  {id:'dA',type:'single',name:'甲',messages:[],inspOwn:false,background:null},
+  {id:'dB',type:'single',name:'乙',messages:[],inspOwn:false,background:null}
+];
+h.state().diary={};
+const dk=h.todayKey();
+h.state().diary[dk]={quota:5,slots:[1439],entries:[{id:'dA1',who:'other',convId:'dA',ts:Date.now()-5*60*1000}]};
+const nextSlot=h.nextDiarySlot(h.state().diary[dk]);
+check('日记调度按联系人取最早可写时刻，不被刚写过的联系人拖慢',nextSlot>0&&nextSlot<Date.now()+3*24*60*60*1000);
+
+if(testMode){
+  check('?test=1 时写方法可用',typeof p.setScene==='function'&&typeof p.normalizeCheck==='function'&&typeof p.capture==='function');
+}else{
+  check('默认不暴露写方法',typeof p.setScene==='undefined'&&typeof p.normalizeCheck==='undefined'&&typeof p.capture==='undefined');
+}
+
+console.log('\n'+pass+' passed, '+fail+' failed');
+process.exit(fail?1:0);
