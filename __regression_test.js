@@ -101,7 +101,16 @@ globalThis.__harness={
   nextDiarySlot:(day)=>nextDiarySlotMs(day),
   normalizeMessages:(list)=>normalizeMessages(list),
   safeImageSrc:v=>safeImageSrc(v),
-  safeMediaSrc:v=>safeMediaSrc(v)
+  safeMediaSrc:v=>safeMediaSrc(v),
+  chatVisibleCount:(cid)=>chatVisibleCount(cid),
+  visibleChatMessages:(conv)=>visibleChatMessages(conv),
+  hasEarlierMessages:(conv)=>hasEarlierMessages(conv),
+  loadEarlier:()=>loadEarlierMessages(),
+  setChatVisible:(cid,n)=>{ui.chatVisible[cid]=n;},
+  resetChatVisible:()=>{ui.chatVisible={};ui.chatLoadingMore=false;},
+  renderChat:(keep)=>{const host=$('#screen-chat');if(host)host.innerHTML='';renderChat(keep);return host?host.innerHTML:'';},
+  highlightLocate:(id)=>highlightLocatedMessage(id),
+  addMsgs:(cid,n)=>{const c=state.conversations.find(x=>x.id===cid);c.messages=Array.from({length:n},(_,i)=>({id:'m'+i,role:'user',text:'消息'+i,ts:i*1000,type:'text'}));return c.messages.length;}
 };
 `;
 vm.runInContext(body,context,{filename:'app.js'});
@@ -156,11 +165,12 @@ h.state().config.theme='light';h.state().config.palette='graypink';h.appearance(
 check('浅色配色覆盖顶栏/底栏/外层背景',root.style['--bg']==='#F3E8E8'&&root.style['--surface']==='#F3E8E8'&&root.style['--outer']==='#E4C8CA',JSON.stringify({bg:root.style['--bg'],surface:root.style['--surface'],outer:root.style['--outer']}));
 check('对方气泡恒白、我方气泡跟随配色',root.style['--bubble-theirs']==='#ffffff'&&root.style['--bubble-mine']==='#846464',JSON.stringify({theirs:root.style['--bubble-theirs'],mine:root.style['--bubble-mine']}));
 const cssText=fs.readFileSync('style.css','utf8');
-check('iMessage 气泡尾巴用单层 clip-path 且无交叉线',
-  cssText.includes('border-radius:18px')&&cssText.includes('.msg-in .bubble{border-bottom-left-radius:7px}')&&
-  cssText.includes('clip-path:polygon(100% 0,100% 100%,0 100%)')&&
-  cssText.includes('clip-path:polygon(0 0,100% 100%,0 100%)')&&
-  !cssText.includes('box-sizing:content-box;border-style:solid')&&
+check('iMessage 气泡尾巴从气泡角延伸（圆角 clip 勾状，无外挂细刺）',
+  cssText.includes('.msg-in .bubble{border-bottom-right-radius:18px;border-bottom-left-radius:5px}')&&
+  cssText.includes('.msg-out .bubble{border-bottom-left-radius:18px;border-bottom-right-radius:5px}')&&
+  !cssText.includes('-webkit-mask-image:url("data:image/svg+xml')&&
+  /\.msg-out \.bubble:after\{[\s\S]*?right:-9px;background-color:var\(--bubble-mine\)[\s\S]*?border-radius:0 0 100% 0;[\s\S]*?clip-path:polygon\(0 0,100% 65%,100% 100%,0 100%\)/.test(cssText)&&
+  /\.msg-in \.bubble:after\{[\s\S]*?left:-9px;background-color:var\(--bubble-theirs\)[\s\S]*?border-radius:0 0 0 100%;[\s\S]*?clip-path:polygon\(100% 0,0 65%,0 100%,100% 100%\)/.test(cssText)&&
   cssText.includes(':root.custom-bubble .bubble:after{display:none}')&&cssText.includes(':root.palette-active .mine .bubble{color:#fff'));
 check('提示文字用加深实色并进入配色模式',root.style['--muted']==='#6b5151'&&root.classList.contains('palette-active')===true,root.style['--muted']);
 h.state().config.theme='dark';h.appearance();
@@ -453,8 +463,25 @@ check('normalizeMessages 按时间升序稳定排序',sorted[0].id==='n2'&&sorte
 check('备份仅允许本地图片/媒体，禁止远程 URL',
   h.safeImageSrc('https://example.com/a.png')===null&&h.safeMediaSrc('http://example.com/a.mp3')===null&&
   h.safeImageSrc('data:image/png;base64,AA')==='data:image/png;base64,AA');
-check('页面允许双指缩放',!splashHTML.includes('user-scalable=no')&&!splashHTML.includes('maximum-scale=1'));
 check('通话缩略窗层级低于普通弹窗',/call-root\.mini\{z-index:110/.test(gateCSS));
+/* v190：界面固定，消除四类位移 */
+const idxHTML=fs.readFileSync('index.html','utf8'),pvHTML=fs.readFileSync('预览.html','utf8');
+check('视口锁定缩放（index 与预览均禁止双指缩放）',
+  /maximum-scale=1[^>]*user-scalable=no/.test(idxHTML)&&/maximum-scale=1[^>]*user-scalable=no/.test(pvHTML));
+check('页面高度固定为 100vh，不再使用 100dvh',
+  /\.device\{[^}]*height:100vh[^}]*\}/.test(gateCSS)&&!/\.device\{[^}]*height:100dvh/.test(gateCSS)&&
+  !/[^-]dvh/.test(gateCSS.replace(/\/\*[\s\S]*?\*\//g,'')));
+check('body 固定定位并禁用橡皮筋回弹',
+  /html,body\{[^}]*overflow:hidden[^}]*overscroll-behavior:none[^}]*position:fixed/.test(gateCSS));
+check('所有可输入控件字号统一 16px，防止 iOS 聚焦放大',
+  /\.search-input,\.text-input,\.select,\.text-area\{[^}]*font-size:16px/.test(gateCSS)&&
+  /\.input-wrap textarea\{[^}]*font-size:16px/.test(gateCSS)&&
+  /\.password-gate \.text-input\{[^}]*font-size:16px/.test(gateCSS)&&
+  /\.field \.text-input,\.field \.text-area,\.field \.select\{font-size:16px\}/.test(gateCSS)&&
+  /\.delay-num\{[^}]*font-size:16px/.test(gateCSS));
+check('safeFocus 使用 preventScroll 避免聚焦时页面跳动',
+  /function safeFocus\(el\)\{[\s\S]*?el\.focus\(\{preventScroll:true\}\)/.test(appStatic)&&
+  /setTimeout\(\(\)=>safeFocus\(inp\),120\)/.test(appStatic));
 /* 日记按联系人独立调度：一位刚写不该拖慢其他联系人 */
 h.state().conversations=[
   {id:'dA',type:'single',name:'甲',messages:[],inspOwn:false,background:null},
@@ -465,6 +492,43 @@ const dk=h.todayKey();
 h.state().diary[dk]={quota:5,slots:[1439],entries:[{id:'dA1',who:'other',convId:'dA',ts:Date.now()-5*60*1000}]};
 const nextSlot=h.nextDiarySlot(h.state().diary[dk]);
 check('日记调度按联系人取最早可写时刻，不被刚写过的联系人拖慢',nextSlot>0&&nextSlot<Date.now()+3*24*60*60*1000);
+
+/* ---- v194 消息分页：首次只渲染最近 N 条，上滑增量加载，定位自动扩展 ---- */
+h.setup();
+h.resetChatVisible();
+h.state().conversations=[{id:'pageC',type:'single',name:'分页测试',messages:[],background:null}];
+h.addMsgs('pageC',350);
+h.setChatVisible('pageC',100);
+h.state().config.showAvatar=true;
+check('分页默认只显示最近 100 条，超过部分判为有更早消息',
+  h.chatVisibleCount('pageC')===100&&h.visibleChatMessages(h.state().conversations[0]).length===100&&
+  h.visibleChatMessages(h.state().conversations[0])[0].id==='m250'&&
+  h.hasEarlierMessages(h.state().conversations[0]));
+const pageHTML=h.renderChat(false);
+const msgDomCount=(pageHTML.match(/data-msg=/g)||[]).length;
+check('renderChat 生成的消息节点被限制在 100 条内',msgDomCount===100,'实际 '+msgDomCount+' 条');
+check('分页窗口顶部渲染"查看更早的消息"入口',pageHTML.includes('chat-load-earlier')&&pageHTML.includes('查看更早的消息'));
+h.loadEarlier();
+check('上滑加载一次后可见条数增加一页',h.chatVisibleCount('pageC')===200&&!h.ui().chatLoadingMore,'当前 '+h.chatVisibleCount('pageC'));
+h.loadEarlier();h.loadEarlier();
+check('加载直到全部展开后不再有更早消息',
+  h.chatVisibleCount('pageC')===400&&!h.hasEarlierMessages(h.state().conversations[0]),'当前 '+h.chatVisibleCount('pageC'));
+/* 定位到窗口外的旧消息：自动扩展可见范围 */
+h.resetChatVisible();h.addMsgs('pageC',350);
+h.highlightLocate('m10');
+check('定位窗口外的旧消息会扩展可见范围',h.chatVisibleCount('pageC')>=340,'当前 '+h.chatVisibleCount('pageC'));
+/* 单会话独立计数 */
+h.resetChatVisible();
+h.state().conversations.push({id:'pageD',type:'single',name:'B',messages:[],background:null});
+h.addMsgs('pageD',5);
+h.setChatVisible('pageC',100);
+h.setChatVisible('pageD',5);
+check('不同会话各自独立记录可见条数',h.chatVisibleCount('pageC')===100&&h.chatVisibleCount('pageD')===5);
+/* 消息不足一页时不出现加载入口 */
+h.state().conversations[0].messages=[{id:'x1',role:'user',text:'hi',ts:1}];
+h.setChatVisible('pageC',100);
+const fewHTML=h.renderChat(false);
+check('消息不足一页时不渲染加载入口',!fewHTML.includes('chat-load-earlier'));
 
 if(testMode){
   check('?test=1 时写方法可用',typeof p.setScene==='function'&&typeof p.normalizeCheck==='function'&&typeof p.capture==='function');

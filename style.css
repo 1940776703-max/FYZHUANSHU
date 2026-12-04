@@ -3,7 +3,8 @@
 /* 输入框/文本域保留可选中以便正常编辑、定位光标与粘贴；其余区域长按不弹出系统复制菜单 */
 input,textarea{-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
 [hidden]{display:none!important}
-html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:none}
+/* v190：body 固定定位，彻底禁用 iOS 橡皮筋回弹与地址栏收起导致的整页位移 */
+html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:none;position:fixed;inset:0}
 :root{
   --font-base:"宋体",SimSun,"Songti SC",serif;
   --font-bubble:"宋体",SimSun,"Songti SC",serif;
@@ -96,9 +97,11 @@ svg{display:block;flex:none}
 @keyframes blink{0%,100%{opacity:.15}50%{opacity:1}}
 
 /* ---------- device & screens ---------- */
+/* v190：界面高度固定。100dvh 会随移动端地址栏收起/展开实时变化，造成整页上下位移；
+   统一锁定为 100vh（布局视口高度，不随地址栏变化），保证界面不再跳动。 */
 .device{
   position:relative;width:min(100%,430px);
-  height:100vh;height:100dvh;min-height:0;margin:0 auto;background:var(--bg);
+  height:100vh;min-height:0;margin:0 auto;background:var(--bg);
   overflow:hidden;isolation:isolate;box-shadow:0 0 90px rgba(0,0,0,.09);
 }
 #app{height:100%}
@@ -254,7 +257,7 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
 .letter-compose-hint{margin:8px 0 0;font-size:11px;line-height:1.7;color:var(--muted)}
 .letter-compose{display:flex;flex-direction:column;gap:2px}
 .letter-para{display:flex;flex-direction:column;gap:6px;padding:6px 0}
-.letter-textarea{width:100%;min-height:78px;resize:vertical;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface);font-size:13px;line-height:1.7;outline:none}
+.letter-textarea{width:100%;min-height:78px;resize:vertical;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface);font-size:16px;line-height:1.7;outline:none}
 .letter-textarea:focus{border-color:var(--line-strong)}
 .letter-addimg{align-self:flex-start;display:inline-flex;align-items:center;gap:5px;padding:5px 9px;border:1px dashed var(--line-strong);border-radius:9px;font-size:10px;color:var(--muted)}
 .letter-addimg:active{background:var(--surface-2)}
@@ -302,7 +305,7 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
 .letter-pane .chip-row{gap:5px}
 .letter-pane .letter-to-row{padding:2px 0 6px}
 .letter-pane .chip{font-size:10px;padding:5px 9px}
-.letter-pane .letter-textarea{min-height:64px;padding:9px 10px;border-radius:10px;font-size:12px}
+.letter-pane .letter-textarea{min-height:64px;padding:9px 10px;border-radius:10px;font-size:16px}
 .letter-pane .letter-addimg{font-size:9px;padding:4px 7px}
 .letter-pane .letter-compose-foot{flex-direction:column;gap:7px;margin-top:12px}
 .letter-pane .letter-compose-foot .btn{width:100%;font-size:11px;padding:9px 6px}
@@ -390,14 +393,25 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
   box-shadow:0 1px 2px rgba(0,0,0,.03);
 }
 .mine .bubble{background:var(--bubble-mine);border-color:transparent}
-/* v177：iMessage 式小尾巴。改为单层 clip-path 实心三角，彻底消除旧版两层
-   border 三角形在 18px 圆角旁错位产生的交叉线/折线；尾巴侧圆角收小，让三角与气泡连成一体。
-   颜色直接取气泡变量，跟随配色与暗黑模式；自定义气泡样式时隐藏。 */
-.msg-in .bubble{border-bottom-left-radius:7px}
-.msg-out .bubble{border-bottom-right-radius:7px}
-.bubble:after{content:"";position:absolute;bottom:1px;width:11px;height:13px;pointer-events:none}
-.msg-in .bubble:after{left:-9px;background:var(--bubble-theirs);clip-path:polygon(100% 0,100% 100%,0 100%)}
-.msg-out .bubble:after{right:-9px;background:var(--bubble-mine);clip-path:polygon(0 0,100% 100%,0 100%)}
+/* v193：重做 iMessage 尾巴。v191/v192 用外挂式 SVG 蒙版，尾巴是脱离气泡的一根细刺/被截断的粗块，
+   完全不像 iOS 原生。原生尾巴本质是「气泡角本身延伸出去」：所以把尾巴侧下角圆角收小到 5px，
+   再用一个圆角伪元素贴在气泡角上、以圆角 clip-path 裁出上沿凹弧+末端圆钝的勾状，
+   尾巴根部与气泡自然连成一体。左右镜像，颜色取气泡变量跟随配色/暗黑；自定义气泡时隐藏。 */
+.msg-in .bubble{border-bottom-right-radius:18px;border-bottom-left-radius:5px}
+.msg-out .bubble{border-bottom-left-radius:18px;border-bottom-right-radius:5px}
+.bubble:after{content:"";position:absolute;bottom:0;width:16px;height:16px;pointer-events:none}
+/* 我方气泡（右侧）：尾巴在右下，圆角底 + 上沿凹弧裁切 */
+.msg-out .bubble:after{
+  right:-9px;background-color:var(--bubble-mine);
+  border-radius:0 0 100% 0;
+  clip-path:polygon(0 0,100% 65%,100% 100%,0 100%);
+}
+/* 对方气泡（左侧）：尾巴在左下，水平镜像 */
+.msg-in .bubble:after{
+  left:-9px;background-color:var(--bubble-theirs);
+  border-radius:0 0 0 100%;
+  clip-path:polygon(100% 0,0 65%,0 100%,100% 100%);
+}
 :root.custom-bubble .bubble:after{display:none}
 .meta{display:flex;align-items:center;gap:8px;margin:4px 4px 0;font-size:var(--meta-fs);color:var(--muted);height:14px;letter-spacing:.04em}
 .ts{opacity:0;transition:opacity .2s}
@@ -470,6 +484,10 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
 /* 时间分割线：两段时间线之间的时间标签，只占自身高度，不参与消息气泡对齐 */
 .chat-divider{display:flex;align-items:center;justify-content:center;gap:10px;margin:4px 0 0;color:var(--muted);font-size:10px;letter-spacing:.08em;opacity:.8}
 .chat-divider:before,.chat-divider:after{content:"";display:block;height:1px;flex:1;max-width:84px;background:var(--line)}
+/* v194：分页加载入口——放在消息流顶部，点击/上滑触顶加载更早消息 */
+.chat-load-earlier{display:flex;align-items:center;justify-content:center;gap:6px;margin:0 auto 2px;padding:7px 14px;border:1px solid var(--line);border-radius:16px;background:var(--surface);color:var(--muted);font-size:11px;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.chat-load-earlier svg{width:13px;height:13px}
+.chat-load-earlier:active{opacity:.6}
 /* 拍一拍文案：胶囊宽度随内容收缩，图标与文字作为一组在胶囊内水平居中；时间戳移到胶囊下方 meta 行，
    不再以 opacity:0 的形式占位把文案挤向左侧。 */
 .poke-body{display:inline-flex;width:max-content;max-width:100%;align-items:center;justify-content:center;gap:6px;padding:5px 9px;border-radius:14px;background:var(--surface-2);border:1px solid var(--line);color:var(--muted);font-size:11px;letter-spacing:.02em;line-height:1}
@@ -554,9 +572,11 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
   flex:1;min-width:0;background:var(--surface);border:1px solid var(--line);
   border-radius:21px;padding:9px 13px;display:flex;align-items:center;
 }
+/* v190：字号固定 16px。iOS Safari 对 <16px 的输入框在聚焦时会自动放大整页，
+   这是界面位移的主要来源；16px 可彻底禁用该行为，且不影响视觉字号（--fs 仍为 15px 用于显示文本）。 */
 .input-wrap textarea{
   width:100%;resize:none;border:0;outline:0;background:transparent;
-  max-height:110px;line-height:1.45;font-size:1em;
+  max-height:110px;line-height:1.45;font-size:16px;
 }
 .mic-btn{
   width:26px;height:26px;flex:none;display:grid;place-items:center;
@@ -637,11 +657,12 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
 .subbar{padding:12px 16px 10px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:11px}
 .search-wrap{position:relative;display:flex;align-items:center}
 .search-wrap svg{position:absolute;left:11px;width:16px;height:16px;color:var(--muted)}
+/* v190：所有可输入控件统一 16px，杜绝 iOS 聚焦自动放大导致的界面位移 */
 .search-input,.text-input,.select,.text-area{
   width:100%;background:var(--surface);border:1px solid var(--line);
-  border-radius:12px;padding:10px 12px;outline:none;
+  border-radius:12px;padding:10px 12px;outline:none;font-size:16px;
 }
-.search-input{padding-left:35px;font-size:13px}
+.search-input{padding-left:35px;font-size:16px}
 .text-input:focus,.text-area:focus,.search-input:focus,.select:focus{border-color:var(--accent)}
 .text-area{resize:vertical;min-height:92px;line-height:1.6}
 .select{appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);background-position:calc(100% - 16px) 50%,calc(100% - 11px) 50%;background-size:5px 5px,5px 5px;background-repeat:no-repeat;padding-right:30px}
@@ -784,7 +805,7 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
 .rate-btn.active{background:var(--text);color:var(--bg)}
 .delay-range-row{padding-left:14px;padding-right:14px}
 .delay-ctrl{display:flex;align-items:center;gap:8px}
-.delay-num{width:62px;height:34px;border:1px solid var(--line);border-radius:10px;background:var(--surface);text-align:center;font-size:13px;color:var(--text);outline:0;appearance:textfield}
+.delay-num{width:62px;height:34px;border:1px solid var(--line);border-radius:10px;background:var(--surface);text-align:center;font-size:16px;color:var(--text);outline:0;appearance:textfield}
 .delay-num::-webkit-inner-spin-button,.delay-num::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
 .delay-num:focus{border-color:var(--accent)}
 .unit-toggle{display:flex;background:var(--surface-2);border-radius:9px;padding:2px;gap:2px}
@@ -794,8 +815,8 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
 .field{padding:11px 14px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:7px}
 .field:last-child{border-bottom:0}
 .field label{font-size:12px;color:var(--muted)}
-.field .text-input,.field .text-area,.field .select{font-size:13px}
-.field .text-area{min-height:76px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px}
+.field .text-input,.field .text-area,.field .select{font-size:16px}
+.field .text-area{min-height:76px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:16px}
 .bubble-css{min-height:170px;line-height:1.55;white-space:pre;overflow-wrap:normal;overflow-x:auto}
 .css-action-row{display:flex;align-items:stretch;gap:12px;padding:10px 14px 12px}
 .css-action-hint{flex:1;min-width:0;padding:9px 11px;font-size:10px;line-height:1.55;color:var(--muted);opacity:.75;background:var(--surface-2);border:1px solid var(--line);border-radius:9px}
@@ -830,7 +851,7 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
 .profile-row:last-child{border-bottom:0}
 .profile-row .avatar{width:40px;height:40px;border-radius:50%;overflow:hidden;flex:none;background:var(--surface-2);display:grid;place-items:center;border:1px solid var(--line);font-size:14px;color:#fff}
 .profile-row .avatar img{width:100%;height:100%;object-fit:cover}
-.profile-row .text-input{flex:1;padding:8px 10px;font-size:13px}
+.profile-row .text-input{flex:1;padding:8px 10px;font-size:16px}
 .count-grid{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:8px;margin-bottom:18px}
 .count{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:13px 4px;text-align:center}
 .count b{display:block;font-size:19px;font-weight:400}
@@ -899,7 +920,7 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
 .overlay{position:absolute;inset:0;background:rgba(0,0,0,.42);opacity:0;transition:opacity .24s}
 #modal-root.open .overlay{opacity:1}
 .modal-card{
-  position:relative;width:min(100%,430px);max-height:86dvh;overflow-y:auto;
+  position:relative;width:min(100%,430px);max-height:86vh;overflow-y:auto;
   background:var(--surface);border:1px solid var(--line);
   border-radius:22px 22px 0 0;padding:20px 18px calc(20px + env(safe-area-inset-bottom));
   box-shadow:0 -12px 40px rgba(0,0,0,.16);
@@ -917,7 +938,7 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
 }
 .password-gate h3,.announcement-gate h3{margin-bottom:14px}
 .password-gate .modal-hint{color:rgba(26,26,26,.55)}
-.password-gate .text-input{background:#ffffff;color:#1a1a1a;border:1px solid rgba(26,26,26,.36);font-size:14px}
+.password-gate .text-input{background:#ffffff;color:#1a1a1a;border:1px solid rgba(26,26,26,.36);font-size:16px}
 .password-gate .text-input::placeholder{color:rgba(26,26,26,.38)}
 .password-gate .modal-actions,.announcement-gate .modal-actions{margin-top:18px}
 .password-gate .btn.primary,.announcement-gate .btn.primary{background:#1a1a1a;color:#ffffff;border-color:#1a1a1a}
@@ -936,7 +957,7 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
 .btn.danger{color:#b45c5c}
 /* ---------- v163 统计弹窗：通话记录 / 词汇频率 ---------- */
 .stat-modal .stat-subtitle{font-size:12px;color:var(--muted);margin:-6px 0 14px}
-.stat-modal .stat-list{max-height:54dvh;overflow-y:auto}
+.stat-modal .stat-list{max-height:54vh;overflow-y:auto}
 .stat-log-row{padding:11px 2px;border-bottom:1px solid var(--line)}
 .stat-log-row:last-child{border-bottom:none}
 .stat-log-main,.stat-log-sub{display:flex;align-items:center;justify-content:space-between;gap:10px}
@@ -949,7 +970,7 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
 .stat-hint{font-size:11px;color:var(--muted);margin:10px 0 12px;line-height:1.6}
 .stat-month-nav{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px;color:var(--text)}
 .stat-month-nav .mini-btn:disabled{opacity:.4}
-.stat-sides{display:grid;grid-template-columns:1fr 1fr;gap:14px;max-height:52dvh;overflow-y:auto}
+.stat-sides{display:grid;grid-template-columns:1fr 1fr;gap:14px;max-height:52vh;overflow-y:auto}
 .stat-side h4{font-size:13px;font-weight:500;margin:0 0 8px;color:var(--text)}
 .stat-side h4 small{font-size:11px;font-weight:400;color:var(--muted)}
 .stat-word-row{display:flex;align-items:center;gap:6px;padding:4px 0;font-size:11px}
@@ -981,7 +1002,7 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
 .quiz-lib-entry{flex:none;width:32px;height:32px;color:var(--muted)}
 .quiz-lib-entry svg{width:19px;height:19px}
 .quiz-library .modal-hint{margin-bottom:10px}
-.quiz-lib-list{display:flex;flex-direction:column;gap:8px;max-height:56dvh;overflow-y:auto;margin:0 -2px;padding:0 2px}
+.quiz-lib-list{display:flex;flex-direction:column;gap:8px;max-height:56vh;overflow-y:auto;margin:0 -2px;padding:0 2px}
 .quiz-lib-item{display:flex;align-items:center;gap:6px;padding:10px;border:1px solid var(--line);border-radius:12px;background:var(--surface-2)}
 .quiz-lib-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px;text-align:left;padding:0}
 .quiz-lib-title{font-size:13px;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

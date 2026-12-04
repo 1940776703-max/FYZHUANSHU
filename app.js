@@ -302,6 +302,10 @@ const LETTER_TEXT_MAX=12000,LETTER_IMG_MAX=1200;
 const DIARY_SELF_LIMIT=DIARY_CHANGE_MAX;
 /* v189：聊天消息/信件/字卡的总量上限，避免长期使用逼近 localStorage 配额（保留最新记录） */
 const MAX_MESSAGES_PER_CONV=5000,MAX_LETTERS=3000,MAX_CARDS=5000;
+/* v194：聊天消息分页——首次只渲染最近 CHAT_PAGE_SIZE 条，上滑到顶再增量加载更早的消息。
+   根治进入对话时一次性重建数千条消息 DOM、触发强制同步布局造成的卡顿。
+   每个会话各自记住已展开的条数（ui.chatVisible），切回时保留阅读进度。 */
+const CHAT_PAGE_SIZE=100;
 /* 已读不回：概率固定 15%，不可由用户调整 */
 const IGNORE_RATE=15;
 const POKE_TEXTS=['拍了拍对方的肩膀','亲了亲对方的脸','拍了拍对方的小脑袋','戳了戳对方的脸','拍了拍对方的背','给对方比了个心','拍了拍对方的头像','轻轻拍了拍对方','揉了揉对方的头发','捏了捏对方的脸','拍了拍对方的胳膊','戳了戳对方的小脑袋','给对方送了一个拥抱','拍了拍对方说加油'];
@@ -1055,7 +1059,7 @@ function flushSave(){
 function saveState(){clearTimeout(saveTimer);saveTimer=setTimeout(flushSave,100);}
 
 /* ----------------------------------------------------------- small pieces */
-const ui={screen:'conversations',convId:null,draft:'',draftConv:null,draftComposing:false,typing:false,typingConv:null,typingText:'正在输入',peek:new Set(),locatedId:null,selected:new Set(),filter:TEXT_MODULE,cardGroup:'全部',query:'',moveTargets:[],pendingConfirm:null,replyTimers:{},replyBatch:{},userMsgTick:{},replyCheckTimers:{},proTimer:null,nextProactiveAt:0,keepAliveTimer:null,wakeLock:null,wakeLockGen:0,toastTimer:null,recording:null,voiceAudio:null,voicePlayingId:null,profileTarget:null,contactDraft:null,editingContactId:null,chatFrom:null,longPressAt:0,lastPokeTap:0,cardImages:[],cssDraft:null,quizDraft:null,quizEditingId:null,quizTimers:{},reactionTimers:{},quoteTarget:null,call:null,callTimer:null,callIncomingTimer:null,callConnectTimer:null,callAutoHangTimer:null,callMissTimer:null,callMiniDrag:null,plusOpen:false,calYear:0,calMonth:0,calDay:null,diaryEmoji:null,diaryStatus:null,diaryText:'',diaryTimer:null,diaryNextAt:0,letterDraft:null,letterTo:null,letterView:'list',letterActiveId:null,letterTimers:{},letterQuoteExpanded:false,letterDraftExit:null,letterComposeOpen:false,letterReplyTo:null,keepAliveExampleAt:0,keepAliveExampleDue:0,ownConvId:null,ownFilter:TEXT_MODULE,ownGroup:'默认',inspFilter:'global',inputCache:{},wordStatMonth:'',callLogPage:0};
+const ui={screen:'conversations',convId:null,draft:'',draftConv:null,draftComposing:false,typing:false,typingConv:null,typingText:'正在输入',peek:new Set(),locatedId:null,selected:new Set(),filter:TEXT_MODULE,cardGroup:'全部',query:'',moveTargets:[],pendingConfirm:null,replyTimers:{},replyBatch:{},userMsgTick:{},replyCheckTimers:{},proTimer:null,nextProactiveAt:0,keepAliveTimer:null,wakeLock:null,wakeLockGen:0,toastTimer:null,recording:null,voiceAudio:null,voicePlayingId:null,profileTarget:null,contactDraft:null,editingContactId:null,chatFrom:null,longPressAt:0,lastPokeTap:0,cardImages:[],cssDraft:null,quizDraft:null,quizEditingId:null,quizTimers:{},reactionTimers:{},quoteTarget:null,call:null,callTimer:null,callIncomingTimer:null,callConnectTimer:null,callAutoHangTimer:null,callMissTimer:null,callMiniDrag:null,plusOpen:false,calYear:0,calMonth:0,calDay:null,diaryEmoji:null,diaryStatus:null,diaryText:'',diaryTimer:null,diaryNextAt:0,letterDraft:null,letterTo:null,letterView:'list',letterActiveId:null,letterTimers:{},letterQuoteExpanded:false,letterDraftExit:null,letterComposeOpen:false,letterReplyTo:null,keepAliveExampleAt:0,keepAliveExampleDue:0,ownConvId:null,ownFilter:TEXT_MODULE,ownGroup:'默认',inspFilter:'global',inputCache:{},wordStatMonth:'',callLogPage:0,chatVisible:{},chatLoadingMore:false};
 /* v139：iOS 上中文输入法组合期间点击按钮会让输入框先失焦并把未上屏文本清空，
    导致 group-add 等从 DOM 读到空值而判定「请输入名称」。这里在 input / compositionend
    阶段把弹窗输入框的值实时缓存，按钮读取时以缓存兜底，避免 iOS 上添加分组失败。 */
@@ -1169,6 +1173,45 @@ function clearUnread(convId){
   conv.unread=0;saveState();updateConvTabBadge();
 }
 function convMessages(conv){const c=conv||activeConv();return c&&Array.isArray(c.messages)?c.messages:[];}
+/* v194：聊天消息分页。每个会话独立记住已展开条数，默认只渲染最近 CHAT_PAGE_SIZE 条。
+   visibleChatMessages() 取末尾 N 条交给 chatListHTML，避免进入对话时一次性生成整条列表。 */
+function chatVisibleCount(convId){
+  const n=Number(ui.chatVisible&&ui.chatVisible[convId]);
+  return n>0?n:CHAT_PAGE_SIZE;
+}
+function visibleChatMessages(conv){
+  const all=convMessages(conv),n=chatVisibleCount(conv&&conv.id);
+  return all.length<=n?all:all.slice(all.length-n);
+}
+function hasEarlierMessages(conv){
+  const all=convMessages(conv);
+  return all.length>chatVisibleCount(conv&&conv.id);
+}
+/* 上滑触顶增量加载更早消息：把可见条数增加一页，重渲染后把视口锚定到原来的第一条消息，
+   避免顶部插入新节点后内容跳动。用 rAF 节流，防止 scroll 事件连续触发重复加载。 */
+function loadEarlierMessages(){
+  if(ui.chatLoadingMore||ui.screen!=='chat')return;
+  const conv=activeConv(),scroller=$('#chat-scroll');
+  if(!conv||!scroller||!hasEarlierMessages(conv))return;
+  const canvas=$('#chat-bg');
+  const firstMsg=canvas?canvas.querySelector('.msg[data-msg]'):null;
+  const anchorId=firstMsg&&firstMsg.dataset.msg;
+  const anchorTop=anchorId&&firstMsg?firstMsg.getBoundingClientRect().top:null;
+  ui.chatLoadingMore=true;
+  ui.chatVisible[conv.id]=chatVisibleCount(conv.id)+CHAT_PAGE_SIZE;
+  renderChat(true);
+  /* 重渲染后按锚点消息的新位置回补滚动量，保持用户正在看的那条不动 */
+  if(anchorId&&anchorTop!=null){
+    requestAnimationFrame(()=>{
+      const el=$$('[data-msg]').find(x=>x.dataset.msg===anchorId);
+      const s=$('#chat-scroll');
+      if(el&&s){const delta=el.getBoundingClientRect().top-anchorTop;if(delta)s.scrollTop+=delta;}
+      ui.chatLoadingMore=false;
+    });
+  }else{
+    ui.chatLoadingMore=false;
+  }
+}
 function syncConfigToConv(conv){
   if(!conv)return;
   state.config.groupChat=conv.type==='group';
@@ -1210,6 +1253,12 @@ function gateFocusTrap(e){
   const first=f[0],last=f[f.length-1],idx=f.indexOf(document.activeElement);
   if(e.shiftKey&&(idx<=0)){e.preventDefault();last.focus();}
   else if(!e.shiftKey&&(idx===f.length-1||idx<0)){e.preventDefault();first.focus();}
+}
+/* v190：统一安全聚焦。移动端浏览器默认会在聚焦输入框时滚动页面使元素可见，
+   配合虚拟键盘弹起会造成整页上下跳动；preventScroll 让输入框获得焦点但不触发任何滚动。 */
+function safeFocus(el){
+  if(!el||!el.focus)return;
+  try{el.focus({preventScroll:true});}catch(e){try{el.focus();}catch(_){}}
 }
 function showModal(html,gate){
   const r=$('#modal-root');r.innerHTML='<div class="overlay" data-act="modal-close"></div>'+html;
@@ -1318,7 +1367,7 @@ function showPasswordGate(){
   const ov=$('#modal-root .overlay');if(ov)ov.removeAttribute('data-act');
   const box=$('#modal-root .modal-card'),inp=box&&$('[data-role=site-password]',box);
   if(inp){
-    setTimeout(()=>inp.focus(),120);
+    setTimeout(()=>safeFocus(inp),120);
     inp.addEventListener('keydown',e=>{if(e.key==='Enter')submitSitePassword(box);});
   }
 }
@@ -1333,7 +1382,7 @@ function submitSitePassword(box){
     return;
   }
   if(err)err.textContent='密码错误，请重新输入';
-  if(inp){inp.value='';inp.focus();}
+  if(inp){inp.value='';safeFocus(inp);}
 }
 function openPokeModal(){
   const conv=activeConv();if(!conv)return;
@@ -1498,9 +1547,11 @@ function saveNav(patch){
       convId:ui.convId||cur.convId||null,
       scroll:typeof (patch&&patch.scroll)==='number'?patch.scroll:(sc?sc.scrollTop:(typeof cur.scroll==='number'?cur.scroll:0)),
       sysDark:BOOT_DARK,
+      /* v194：把当前会话的分页展开条数随导航快照保存，重建后按同一窗口恢复滚动位置 */
+      chatVisible:ui.convId&&ui.chatVisible&&ui.chatVisible[ui.convId]?ui.chatVisible[ui.convId]:(typeof cur.chatVisible==='number'?cur.chatVisible:0),
       ts:Date.now()
     };
-    if(patch)Object.keys(patch).forEach(k=>{if(k!=='scroll')data[k]=patch[k];});
+    if(patch)Object.keys(patch).forEach(k=>{if(k!=='scroll'&&k!=='chatVisible')data[k]=patch[k];});
     localStorage.setItem(NAV_KEY,JSON.stringify(data));
   }catch(e){}
 }
@@ -1758,7 +1809,7 @@ function finalizeVoice(r){
       ui.draft='';ui.draftConv=conv.id;saveState();playSendSound();
       if(!appendUserMessageDOM(msg,conv))renderChat();
       triggerReply(false,conv.id);
-      const d=$('#draft');if(d)try{d.focus();}catch(e){}
+      const d=$('#draft');safeFocus(d);
     };
     reader.onerror=()=>toast('录音失败');
     reader.readAsDataURL(blob);
@@ -3089,7 +3140,7 @@ function addUserMessage(text,convId){
   ui.draft='';ui.draftConv=conv.id;saveState();
   if(!appendUserMessageDOM(msg,conv))renderChat();
   triggerReply(false,conv.id);
-  const d=$('#draft');if(d)try{d.focus();}catch(e){}
+  const d=$('#draft');safeFocus(d);
 }
 /* ------------------------------------------------------------ questionnaire */
 function replySec(v,u){return Math.max(0,Number(v)||0)*((u==='m')?60:1);}
@@ -3402,6 +3453,15 @@ function findQuoteSourceId(m,conv){
 /* 定位高亮：单一定时器管理，避免连续定位时旧定时器提前清掉新高亮 */
 function highlightLocatedMessage(msgId){
   clearTimeout(ui.locateTimer);
+  /* v194：目标消息可能落在分页窗口之外（旧的问卷/表情回应/引用原文）。先把可见条数扩展到
+     足以包含该消息，否则 renderChat 后 DOM 里根本没有它，定位会静默失败。 */
+  const conv=activeConv();
+  if(conv){
+    const all=convMessages(conv),idx=all.findIndex(x=>x.id===msgId);
+    if(idx>=0&&all.length-idx>chatVisibleCount(conv.id)){
+      ui.chatVisible[conv.id]=all.length-idx+CHAT_PAGE_SIZE;
+    }
+  }
   ui.peek.clear();ui.peek.add(msgId);ui.locatedId=msgId;
   renderChat(true);
   const el=$$('[data-msg]').find(x=>x.dataset.msg===msgId);if(el)requestAnimationFrame(()=>el.scrollIntoView({block:'center',behavior:'smooth'}));
@@ -3668,7 +3728,8 @@ function renderChat(keepScroll){
   /* 有写盘待回复时，回到该会话就恢复“正在输入”，直到回复真正落地再隐藏 */
   if(conv&&((state.pendingReplies&&state.pendingReplies[conv.id]||[]).length)){ui.typing=true;ui.typingConv=conv.id;}
   const title=conv?(conv.type==='group'?(conv.name||'群聊')+' · '+((conv.members||[]).length||0):(conv.name||'对话')):'对话';
-  const list=chatListHTML(convMessages(conv));
+  /* v194：只渲染当前会话最近 N 条；有更早消息时在顶部放一个"加载更早"入口 */
+  const list=(hasEarlierMessages(conv)?'<button class="chat-load-earlier" data-act="chat-load-earlier">'+ic('at',13)+'<span>查看更早的消息</span></button>':'')+chatListHTML(visibleChatMessages(conv));
   let typingAvatar=null,typingName='对方',typingColor='#8c8c8c';
   if(conv){
     if(conv.type==='group'){
@@ -3719,7 +3780,7 @@ function renderChat(keepScroll){
     if(oldDraft.value!==(ui.draft||''))oldDraft.value=ui.draft||'';
     /* 每次重渲染都按当前内容重算高度：发送后草稿清空时必须缩回单行，避免输入框残留多行高度变得很宽/很高 */
     if(!ui.draftComposing)autoGrow(oldDraft);
-    if(wasFocused){oldDraft.focus();try{oldDraft.setSelectionRange(ss,se);}catch(e){}}
+    if(wasFocused){safeFocus(oldDraft);try{oldDraft.setSelectionRange(ss,se);}catch(e){}}
   }else{
     host.innerHTML=topHTML+stream+composerFooterHTML()+plusPanelHTML();
     const d=$('#draft');if(d){d.value=ui.draft||'';autoGrow(d);}
@@ -5148,7 +5209,7 @@ const ACTIONS={
     ui.letterDraft=loadLetterDraft(ui.letterTo);
     ui.letterComposeOpen=true;ui.letterQuoteExpanded=false;
     renderLetters();
-    const ta=$('#screen-letters .letter-compose-scroll textarea');if(ta)ta.focus();
+    const ta=$('#screen-letters .letter-compose-scroll textarea');safeFocus(ta);
   },
   'letter-incoming-archive':()=>{
     const l=(state.letters||[]).find(x=>x.id===ui.letterActiveId&&x.role==='system');
@@ -5465,9 +5526,10 @@ const ACTIONS={
     const m=convMessages(conv).find(x=>x.id===id);if(!m)return;
     ui.quoteTarget={convId:conv.id,text:quoteTextOf(m),id:m.id};
     ui.peek.clear();renderChat(true);
-    const d=$('#draft');if(d)try{d.focus();}catch(e){}
+    const d=$('#draft');safeFocus(d);
   },
   'quote-cancel':()=>{ui.quoteTarget=null;renderChat(true);},
+  'chat-load-earlier':()=>loadEarlierMessages(),
   'quote-locate':t=>{
     const host=t.closest('.msg[data-msg]');if(!host)return;
     const conv=activeConv();if(!conv)return;
@@ -6164,6 +6226,8 @@ function bindEvents(){
     if(!t||!t.id||t.id!=='chat-scroll')return;
     clearTimeout(navScrollTimer);
     navScrollTimer=setTimeout(()=>saveNav({scroll:t.scrollTop}),120);
+    /* v194：上滑触顶自动加载更早消息；loadEarlierMessages 内部用 ui.chatLoadingMore 防重复 */
+    if(ui.screen==='chat'&&t.scrollTop<=8)loadEarlierMessages();
   },true);
   document.addEventListener('change',onChange);
   document.addEventListener('input',onInput);
@@ -6266,6 +6330,10 @@ async function init(){
   if(state.config.theme==='auto'&&androidStandalone()){state.config.theme=systemPrefersDark()?'dark':'light';flushSave();}
   const restoredConv=rebuild&&convById(nav.convId)?nav.convId:null;
   ui.convId=restoredConv||(state.conversations[0]&&state.conversations[0].id);
+  /* v194：重建时恢复该会话的分页展开条数，使上面记录的 scrollTop 落在同一批消息上 */
+  if(restoredConv&&typeof nav.chatVisible==='number'&&nav.chatVisible>CHAT_PAGE_SIZE){
+    ui.chatVisible[restoredConv]=nav.chatVisible;
+  }
   const nd=new Date();ui.calYear=nd.getFullYear();ui.calMonth=nd.getMonth()+1;ui.calDay=todayKey();
   applyAppearance();
   registerSW();
