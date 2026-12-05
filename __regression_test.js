@@ -20,9 +20,9 @@ function el(tag){
 }
 const chatBg=el('div'),chatScroll=el('div'),draft=el('textarea'),screenChat=el('div'),typingBar=el('div');
 chatBg.id='chat-bg';chatScroll.id='chat-scroll';draft.id='draft';screenChat.id='screen-chat';typingBar.id='typing-bar';
-const modalRoot=el('div'),toastRoot=el('div'),screenLetters=el('div'),appEl=el('div'),callRoot=el('div'),fileInput=el('div'),splashEl=el('div');
-screenLetters.id='screen-letters';
-const byId={'chat-bg':chatBg,'chat-scroll':chatScroll,'draft':draft,'screen-chat':screenChat,'typing-bar':typingBar,'modal-root':modalRoot,'toast-root':toastRoot,'screen-letters':screenLetters,'app':appEl,'call-root':callRoot,'file-input':fileInput,'splash':splashEl};
+const modalRoot=el('div'),toastRoot=el('div'),screenLetters=el('div'),appEl=el('div'),callRoot=el('div'),fileInput=el('div'),splashEl=el('div'),screenCards=el('div'),screenOwnCards=el('div');
+screenLetters.id='screen-letters';screenCards.id='screen-cards';screenOwnCards.id='screen-owncards';
+const byId={'chat-bg':chatBg,'chat-scroll':chatScroll,'draft':draft,'screen-chat':screenChat,'typing-bar':typingBar,'modal-root':modalRoot,'toast-root':toastRoot,'screen-letters':screenLetters,'screen-cards':screenCards,'screen-owncards':screenOwnCards,'app':appEl,'call-root':callRoot,'file-input':fileInput,'splash':splashEl};
 const document={querySelector:s=>s&&s[0]==='#'?(byId[s.slice(1)]||null):null,querySelectorAll:()=>[],
   addEventListener(){},activeElement:draft,documentElement:el('html'),body:el('body'),head:el('head'),createElement:el};
 const store={};
@@ -86,6 +86,7 @@ globalThis.__harness={
   reconcileLetters:()=>reconcileLetters(),
   letterTexts:(cid)=>letterReplyTexts(cid),
   act:(name,t)=>ACTIONS[name](t||{dataset:{}}),
+  confirm:()=>{const f=ui.pendingConfirm;ui.pendingConfirm=null;if(f)f();},
   setLetterUI:(o)=>Object.assign(ui,o),
   passwordGateHTML:()=>{showPasswordGate();const r=$('#modal-root');return r.innerHTML;},
   passwordMode:()=>$('#modal-root').classList.contains('password-mode'),
@@ -110,12 +111,20 @@ globalThis.__harness={
   resetChatVisible:()=>{ui.chatVisible={};ui.chatLoadingMore=false;},
   renderChat:(keep)=>{const host=$('#screen-chat');if(host)host.innerHTML='';renderChat(keep);return host?host.innerHTML:'';},
   highlightLocate:(id)=>highlightLocatedMessage(id),
+  syncLayoutMetrics:()=>syncLayoutMetrics(),
   parseCardText:(t)=>parseCardText(t),
   parseImportJSON:(d)=>parseImportJSON(d),
   addCards:(l)=>addCards(l),
   ownScopedCards:(l)=>ownScopedCards(l),
   ownGroups:(id)=>ownGroupsOf(id).map(g=>g.name),
-  resetOwn:()=>{state.cards=[];state.ownGroups={};state.groups=[{name:'默认',blocked:false},{name:'表情包',blocked:false},{name:'emoji',blocked:false},{name:'拍一拍文案',blocked:false}];state.conversations=[{id:'ownC',type:'single',name:'专属测试',messages:[],background:null}];ui.screen='owncards';ui.ownConvId='ownC';ui.ownGroup='默认';ui.ownFilter=TEXT_MODULE;ui.filter='默认';ui.query='';ui.selected.clear();},
+  groupManagerHTML:()=>groupManagerHTML(),
+  ownGroupManagerHTML:()=>ownGroupManagerHTML(),
+  groupSelected:()=>Array.from(groupSelection('public')),
+  ownGroupSelected:()=>Array.from(groupSelection('own')),
+  setGroupSelected:(names)=>{ui.groupSelected=new Set(names||[]);},
+  setOwnGroupSelected:(names)=>{ui.ownGroupSelected=new Set(names||[]);},
+  renderOwnCardsHTML:()=>{renderOwnCards();return $('#screen-owncards').innerHTML;},
+  resetOwn:()=>{state.cards=[];state.ownGroups={};state.ownDefaultRemoved={};state.groups=[{name:'默认',blocked:false},{name:'表情包',blocked:false},{name:'emoji',blocked:false},{name:'拍一拍文案',blocked:false}];state.conversations=[{id:'ownC',type:'single',name:'专属测试',messages:[],background:null}];ui.screen='owncards';ui.ownConvId='ownC';ui.ownGroup='默认';ui.ownFilter=TEXT_MODULE;ui.filter='默认';ui.query='';ui.selected.clear();ui.groupSelected.clear();ui.ownGroupSelected.clear();},
   addMsgs:(cid,n)=>{const c=state.conversations.find(x=>x.id===cid);c.messages=Array.from({length:n},(_,i)=>({id:'m'+i,role:'user',text:'消息'+i,ts:i*1000,type:'text'}));return c.messages.length;}
 };
 `;
@@ -494,8 +503,9 @@ check('通话缩略窗层级低于普通弹窗',/call-root\.mini\{z-index:110/.t
 const idxHTML=fs.readFileSync('index.html','utf8'),pvHTML=fs.readFileSync('预览.html','utf8');
 check('视口锁定缩放（index 与预览均禁止双指缩放）',
   /maximum-scale=1[^>]*user-scalable=no/.test(idxHTML)&&/maximum-scale=1[^>]*user-scalable=no/.test(pvHTML));
-check('页面高度固定为 100vh，不再使用 100dvh',
-  /\.device\{[^}]*height:100vh[^}]*\}/.test(gateCSS)&&!/\.device\{[^}]*height:100dvh/.test(gateCSS)&&
+check('页面高度贴合可视区，不再使用 100dvh',
+  /\.device\{[^}]*height:100vh;height:100%;max-height:100%[^}]*\}/.test(gateCSS)&&
+  !/\.device\{[^}]*height:100dvh/.test(gateCSS)&&
   !/[^-]dvh/.test(gateCSS.replace(/\/\*[\s\S]*?\*\//g,'')));
 check('body 固定定位并禁用橡皮筋回弹',
   /html,body\{[^}]*overflow:hidden[^}]*overscroll-behavior:none[^}]*position:fixed/.test(gateCSS));
@@ -556,20 +566,32 @@ h.setChatVisible('pageC',100);
 const fewHTML=h.renderChat(false);
 check('消息不足一页时不渲染加载入口',!fewHTML.includes('chat-load-earlier'));
 
-/* ---- v195 底栏高度锁定：真机变量丢失时图标文字不再被挤出屏幕 ---- */
+/* ---- v195/v206 底栏锁定：内容区写死 60px，安全区整条上移，适配机型 ---- */
 const cssSrc=fs.readFileSync('style.css','utf8');
 const appSrc=fs.readFileSync('app.js','utf8');
 const tabbarBlock=cssSrc.match(/\.tabbar\{[\s\S]*?\}/);
-check('v195 底栏高度写死 60px+安全区，不再依赖 --tabh 变量',
-  !!tabbarBlock&&tabbarBlock[0].includes('height:calc(60px + env(safe-area-inset-bottom))')&&
+check('v206 底栏内容高度写死 60px，安全区通过 bottom 上移而非内部 padding',
+  !!tabbarBlock&&tabbarBlock[0].includes('bottom:var(--safe-bottom)')&&
+  tabbarBlock[0].includes('height:60px;min-height:60px;padding-bottom:0')&&
   !tabbarBlock[0].includes('var(--tabh)'));
+check('v206 安全区变量兼容 constant/env，并有 0 值兜底',
+  /--safe-bottom:0px/.test(cssSrc)&&
+  /constant\(safe-area-inset-bottom,0px\)/.test(cssSrc)&&
+  /env\(safe-area-inset-bottom,0px\)/.test(cssSrc));
 check('v195 每个 tab 固定 60px 内容高度，图标与文字完整显示',
   /\.tab\{\s*height:60px;/.test(cssSrc));
-check('v195 ensureTabbar 运行时内联锁定底栏与 tab 高度',
-  appSrc.includes('bar.style.minHeight=h;bar.style.height=h')&&
+check('v206 ensureTabbar 运行时锁定底栏高度与安全区位置',
+  appSrc.includes("bar.style.bottom='var(--safe-bottom)'")&&
+  appSrc.includes("bar.style.minHeight='60px';bar.style.height='60px';bar.style.paddingBottom='0'")&&
   appSrc.includes("t.style.height='60px'"));
-check('v195 页面内容避让同步写死 60px',
-  /\.screen\{[^}]*padding-bottom:calc\(60px \+ env\(safe-area-inset-bottom\)\)/.test(cssSrc));
+check('v206 按机型实测安全区并在尺寸/前台/主题变化时重新同步',
+  typeof h.syncLayoutMetrics==='function'&&
+  appSrc.includes('function syncLayoutMetrics()')&&
+  appSrc.includes("root.style.setProperty('--safe-bottom'")&&
+  appSrc.includes("window.addEventListener('resize',()=>{syncLayoutMetrics()")&&
+  appSrc.includes("window.addEventListener('orientationchange',()=>{syncLayoutMetrics()"));
+check('v206 页面内容避让同步使用安全区变量',
+  /\.screen\{[^}]*padding-bottom:calc\(60px \+ var\(--safe-bottom\)\)/.test(cssSrc));
 
 /* ---- v205 字卡导入：TXT / JSON 分组识别与对应 ---- */
 h.resetOwn();
@@ -615,6 +637,74 @@ const plainScoped=h.ownScopedCards([{text:'无分组卡',group:'默认'}]);
 check('v205 无显式分组时仍沿用当前选中的专属子分组',
   plainScoped.length===1&&plainScoped[0].subgroup==='自定义'&&h.ownGroups('ownC').length===1,
   plainScoped[0].subgroup);
+
+/* ---- v207 分组批量删除：两处分组管理页多选、默认分组持久删除 ---- */
+h.resetOwn();
+h.state().groups=[{name:'默认',blocked:false},{name:'表情包',blocked:false},{name:'emoji',blocked:false},{name:'拍一拍文案',blocked:false},{name:'专属·阿岚',blocked:false},{name:'自定义A',blocked:false},{name:'自定义B',blocked:false}];
+h.ui().screen='cards';h.ui().ownConvId=null;
+const publicGM=h.groupManagerHTML();
+check('v207 字卡库分组管理左侧有选择框与批量删除条',
+  publicGM.includes('data-role="group-check" data-name="默认"')&&
+  publicGM.includes('data-role="group-check" data-name="表情包" disabled')&&
+  publicGM.includes('data-role="group-check" data-name="专属·阿岚" disabled')&&
+  publicGM.includes('data-act="group-bulk-del"')&&publicGM.includes('全选可删'),publicGM.slice(0,120));
+h.setGroupSelected([]);h.act('group-select-all');
+const publicAll=h.groupSelected();
+check('v207 字卡库全选只选可删分组，排除固定模块与专属分组',
+  publicAll.includes('默认')&&publicAll.includes('自定义A')&&publicAll.includes('自定义B')&&
+  !publicAll.includes('表情包')&&!publicAll.includes('专属·阿岚'),publicAll.join('|'));
+h.act('group-select-all');
+check('v207 字卡库再次全选可取消选择',h.groupSelected().length===0);
+h.state().cards=[
+  {id:'p1',text:'默认卡',group:'默认'},
+  {id:'p2',text:'自定义卡',group:'自定义A'},
+  {id:'p3',text:'保留卡',group:'自定义B'},
+  {id:'p4',text:'表情卡',group:'emoji'}
+];
+h.setGroupSelected(['默认','自定义A','表情包']);
+h.act('group-bulk-del');h.confirm();
+const publicNames=h.state().groups.map(g=>g.name);
+const publicCardIds=h.state().cards.map(c=>c.id);
+check('v207 字卡库批量删除所选分组及其字卡，固定分组不受影响',
+  !publicNames.includes('默认')&&!publicNames.includes('自定义A')&&publicNames.includes('emoji')&&
+  !publicCardIds.includes('p1')&&!publicCardIds.includes('p2')&&publicCardIds.includes('p3')&&publicCardIds.includes('p4'),
+  publicNames.join('|')+' / '+publicCardIds.join(','));
+h.normalize();
+check('v207 字卡库默认分组被删后刷新不再自动补回',
+  !h.state().groups.some(g=>g.name==='默认')&&h.state().defaultGroupRemoved===true);
+
+h.resetOwn();
+h.state().ownGroups.ownC=[{name:'默认',blocked:false},{name:'甜日常',blocked:false},{name:'吃醋',blocked:false}];
+h.state().cards=[
+  {id:'o1',text:'默认卡',group:'专属·专属测试',owner:'ownC',subgroup:'默认'},
+  {id:'o2',text:'甜卡',group:'专属·专属测试',owner:'ownC',subgroup:'甜日常'},
+  {id:'o3',text:'酸卡',group:'专属·专属测试',owner:'ownC',subgroup:'吃醋'}
+];
+const ownGM=h.ownGroupManagerHTML();
+check('v207 专属分组管理左侧有选择框，默认分组也可勾选',
+  ownGM.includes('data-role="own-group-check" data-name="默认" checked')===false&&
+  ownGM.includes('data-role="own-group-check" data-name="默认"')&&
+  ownGM.includes('data-act="own-group-bulk-del"')&&ownGM.includes('不会再自动恢复'),ownGM.slice(0,120));
+h.setOwnGroupSelected([]);h.act('own-group-select-all');
+check('v207 专属全选包含默认分组',h.ownGroupSelected().length===3&&h.ownGroupSelected().includes('默认'),h.ownGroupSelected().join('|'));
+h.setOwnGroupSelected(['默认','甜日常']);
+h.act('own-group-bulk-del');h.confirm();
+const ownNames=h.ownGroups('ownC'),ownIds=h.state().cards.map(c=>c.id);
+check('v207 专属批量删除含默认分组，组内字卡一并删除',
+  ownNames.length===1&&ownNames[0]==='吃醋'&&
+  !ownIds.includes('o1')&&!ownIds.includes('o2')&&ownIds.includes('o3')&&
+  h.state().ownDefaultRemoved.ownC===true&&h.ui().ownGroup==='全部',
+  ownNames.join('|')+' / '+ownIds.join(','));
+h.normalize();
+check('v207 专属默认分组删除后刷新与再次读取都不补回',
+  h.ownGroups('ownC').join('|')==='吃醋'&&h.state().ownDefaultRemoved.ownC===true&&
+  !h.state().cards.some(c=>c.id==='o1'||c.id==='o2'),
+  h.ownGroups('ownC').join('|'));
+h.ui().inputCache['new-own-group']='默认';
+h.act('own-group-add');
+check('v207 用户主动重建专属默认分组才清除删除标记',
+  h.ownGroups('ownC').includes('默认')&&!h.state().ownDefaultRemoved.ownC,
+  h.ownGroups('ownC').join('|'));
 
 if(testMode){
   check('?test=1 时写方法可用',typeof p.setScene==='function'&&typeof p.normalizeCheck==='function'&&typeof p.capture==='function');

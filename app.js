@@ -534,6 +534,7 @@ function makeDefaults(){
     defaultCardsCleared:true,  /* v134：默认字卡已清空；老存档首次加载时清掉内置默认字卡，之后不再动用户自己的卡 */
     deletedBuiltinCards:[],  /* v158：用户主动删除的内置 emoji/拍一拍文案（按文字记录），normalize 不再补回 */
     ownGroups:{},  /* v115：专属字卡的内部子分组，按联系人 convId 独立存储，与公用分组完全隔离 */
+    ownDefaultRemoved:{},  /* v207：专属联系人主动删除「默认」子分组后记住，后续不再自动补回 */
     inspOwnMigrated:false,  /* v123：老存档一次性迁移标记，用于给已存在的额外联系人补上专属灵感拾取分类 */
     /* v134：默认分组里不再放任何内置字卡；emoji 与拍一拍仍为固定内容 */
     cards:EMOJI_TEXTS.map((t,i)=>({id:uid(),text:t,image:null,group:EMOJI_GROUP,createdAt:now-100-i,blocked:false}))
@@ -922,16 +923,31 @@ function normalize(s){
   /* 清理改名后残留的旧专属分组 */
   const validContactGroups=new Set(out.cards.filter(c=>c.owner).map(c=>c.group));
   out.groups=out.groups.filter(g=>!isContactGroup(g.name)||validContactGroups.has(g.name));
-  /* v115：专属子分组按联系人独立保存，删除的联系人连同其分组一起清理，每位存在的联系人至少有「默认」 */
-  const ownGroups=(out.ownGroups&&typeof out.ownGroups==='object'&&!Array.isArray(out.ownGroups))?out.ownGroups:{};
+  /* v115：专属子分组按联系人独立保存，删除的联系人连同其分组一起清理。
+     v207：若用户主动删除过「默认」，这里不再自动补回；重新建出「默认」时自动清除标记。 */
+  const ownGroups=(s.ownGroups&&typeof s.ownGroups==='object'&&!Array.isArray(s.ownGroups))?s.ownGroups:{};
+  const ownDefaultRemoved=(s.ownDefaultRemoved&&typeof s.ownDefaultRemoved==='object'&&!Array.isArray(s.ownDefaultRemoved))?s.ownDefaultRemoved:{};
   out.ownGroups={};
+  out.ownDefaultRemoved={};
   convIds.forEach(id=>{
     const raw=Array.isArray(ownGroups[id])?ownGroups[id]:[];
     const names=[],seen=new Set();
-    raw.forEach(g=>{const n=String((g&&g.name)||'').trim().slice(0,40);if(n&&n!=='默认'&&!seen.has(n)){seen.add(n);names.push(n);}});
-    out.ownGroups[id]=[{name:'默认',blocked:false}].concat(names.map(n=>({name:n,blocked:!!(raw.find(g=>g&&String(g.name).trim()===n)||{}).blocked})));
+    let hasDefault=false;
+    raw.forEach(g=>{
+      const n=String((g&&g.name)||'').trim().slice(0,40);
+      if(n==='默认'){hasDefault=true;return;}
+      if(n&&!seen.has(n)){seen.add(n);names.push(n);}
+    });
+    const removed=!!ownDefaultRemoved[id]&&!hasDefault;
+    if(removed)out.ownDefaultRemoved[id]=true;
+    const finalNames=removed?names:['默认'].concat(names);
+    out.ownGroups[id]=finalNames.map(n=>({name:n,blocked:!!(raw.find(g=>g&&String(g.name).trim()===n)||{}).blocked}));
   });
-  out.cards.forEach(c=>{if(!c.owner)return;if(!(out.ownGroups[c.owner]||[]).some(g=>g.name===c.subgroup))c.subgroup='默认';});
+  out.cards.forEach(c=>{
+    if(!c.owner)return;
+    const groups=out.ownGroups[c.owner]||[];
+    if(!groups.some(g=>g.name===c.subgroup))c.subgroup=(groups[0]&&groups[0].name)||'未分组';
+  });
   /* 日记条目归属联系人；v182：归属完成后按「每人每天最多 5 条」裁剪，
      修复历史存档因 convId 丢失被合并到首位、显示超过 5 次的问题（保留最新条目） */
   Object.keys(out.diary).forEach(k=>{
@@ -1059,7 +1075,7 @@ function flushSave(){
 function saveState(){clearTimeout(saveTimer);saveTimer=setTimeout(flushSave,100);}
 
 /* ----------------------------------------------------------- small pieces */
-const ui={screen:'conversations',convId:null,draft:'',draftConv:null,draftComposing:false,typing:false,typingConv:null,typingText:'正在输入',peek:new Set(),locatedId:null,selected:new Set(),filter:TEXT_MODULE,cardGroup:'全部',query:'',moveTargets:[],pendingConfirm:null,replyTimers:{},replyBatch:{},userMsgTick:{},replyCheckTimers:{},proTimer:null,nextProactiveAt:0,keepAliveTimer:null,wakeLock:null,wakeLockGen:0,toastTimer:null,recording:null,voiceAudio:null,voicePlayingId:null,profileTarget:null,contactDraft:null,editingContactId:null,chatFrom:null,longPressAt:0,lastPokeTap:0,cardImages:[],cssDraft:null,quizDraft:null,quizEditingId:null,quizTimers:{},reactionTimers:{},quoteTarget:null,call:null,callTimer:null,callIncomingTimer:null,callConnectTimer:null,callAutoHangTimer:null,callMissTimer:null,callMiniDrag:null,plusOpen:false,calYear:0,calMonth:0,calDay:null,diaryEmoji:null,diaryStatus:null,diaryText:'',diaryTimer:null,diaryNextAt:0,letterDraft:null,letterTo:null,letterView:'list',letterActiveId:null,letterTimers:{},letterQuoteExpanded:false,letterDraftExit:null,letterComposeOpen:false,letterReplyTo:null,keepAliveExampleAt:0,keepAliveExampleDue:0,ownConvId:null,ownFilter:TEXT_MODULE,ownGroup:'默认',inspFilter:'global',inputCache:{},wordStatMonth:'',callLogPage:0,chatVisible:{},chatLoadingMore:false};
+const ui={screen:'conversations',convId:null,draft:'',draftConv:null,draftComposing:false,typing:false,typingConv:null,typingText:'正在输入',peek:new Set(),locatedId:null,selected:new Set(),groupSelected:new Set(),ownGroupSelected:new Set(),filter:TEXT_MODULE,cardGroup:'全部',query:'',moveTargets:[],pendingConfirm:null,replyTimers:{},replyBatch:{},userMsgTick:{},replyCheckTimers:{},proTimer:null,nextProactiveAt:0,keepAliveTimer:null,wakeLock:null,wakeLockGen:0,toastTimer:null,recording:null,voiceAudio:null,voicePlayingId:null,profileTarget:null,contactDraft:null,editingContactId:null,chatFrom:null,longPressAt:0,lastPokeTap:0,cardImages:[],cssDraft:null,quizDraft:null,quizEditingId:null,quizTimers:{},reactionTimers:{},quoteTarget:null,call:null,callTimer:null,callIncomingTimer:null,callConnectTimer:null,callAutoHangTimer:null,callMissTimer:null,callMiniDrag:null,plusOpen:false,calYear:0,calMonth:0,calDay:null,diaryEmoji:null,diaryStatus:null,diaryText:'',diaryTimer:null,diaryNextAt:0,letterDraft:null,letterTo:null,letterView:'list',letterActiveId:null,letterTimers:{},letterQuoteExpanded:false,letterDraftExit:null,letterComposeOpen:false,letterReplyTo:null,keepAliveExampleAt:0,keepAliveExampleDue:0,ownConvId:null,ownFilter:TEXT_MODULE,ownGroup:'默认',inspFilter:'global',inputCache:{},wordStatMonth:'',callLogPage:0,chatVisible:{},chatLoadingMore:false};
 /* v139：iOS 上中文输入法组合期间点击按钮会让输入框先失焦并把未上屏文本清空，
    导致 group-add 等从 DOM 读到空值而判定「请输入名称」。这里在 input / compositionend
    阶段把弹窗输入框的值实时缓存，按钮读取时以缓存兜底，避免 iOS 上添加分组失败。 */
@@ -1120,36 +1136,77 @@ function ownCardCat(c){
   return TEXT_MODULE;
 }
 /* v115：专属子分组——每位联系人一套，存于 state.ownGroups[convId]，卡片的 subgroup 记名称。
-   与公用 state.groups 完全隔离；分组本身不参与系统回复，只用于专属页归类展示。 */
+   与公用 state.groups 完全隔离；分组本身不参与系统回复，只用于专属页归类展示。
+   v207：默认分组被用户主动删除后不再自动补回，新增卡片落到实际存在的第一个分组。 */
+const OWN_DEFAULT_GROUP='默认',OWN_FALLBACK_GROUP='未分组';
+function ownDefaultWasRemoved(id){return !!(state.ownDefaultRemoved&&state.ownDefaultRemoved[id]);}
 function ownGroupsOf(id){
   const s=state.ownGroups||(state.ownGroups={});
-  if(!Array.isArray(s[id]))s[id]=[{name:'默认',blocked:false}];
-  if(!s[id].some(g=>g.name==='默认'))s[id].unshift({name:'默认',blocked:false});
+  if(!Array.isArray(s[id]))s[id]=ownDefaultWasRemoved(id)?[]:[{name:OWN_DEFAULT_GROUP,blocked:false}];
+  if(!ownDefaultWasRemoved(id)&&!s[id].some(g=>g.name===OWN_DEFAULT_GROUP))s[id].unshift({name:OWN_DEFAULT_GROUP,blocked:false});
   return s[id];
 }
-const OWN_DEFAULT_GROUP='默认';
+function ownFallbackGroup(id){
+  const groups=ownGroupsOf(id);
+  return (groups[0]&&groups[0].name)||OWN_FALLBACK_GROUP;
+}
 function ownCardGroup(c){return (c&&c.subgroup)||OWN_DEFAULT_GROUP;}
 function ownGroupOptions(convId){
   const groups=ownGroupsOf(convId);
   return '<option value="全部" '+(ui.ownGroup==='全部'?'selected':'')+'>全部分组</option>'+
     groups.map(g=>'<option value="'+esc(g.name)+'" '+(ui.ownGroup===g.name?'selected':'')+'>'+esc(g.name)+'</option>').join('');
 }
+/* v207：分组管理多选。系统固定分组与联系人专属分组不可批量删除，其余分组（含「默认」）可选。 */
+function isPublicGroupDeletable(name){return !isSpecialGroup(name)&&!isContactGroup(name);}
+function groupSelection(scope){
+  const set=scope==='own'?(ui.ownGroupSelected||(ui.ownGroupSelected=new Set())):(ui.groupSelected||(ui.groupSelected=new Set()));
+  const c=scope==='own'?ownConv():null;
+  const names=new Set(scope==='own'?(c?ownGroupsOf(c.id).map(g=>g.name):[]):state.groups.filter(g=>isPublicGroupDeletable(g.name)).map(g=>g.name));
+  Array.from(set).forEach(n=>{if(!names.has(n))set.delete(n);});
+  return set;
+}
+function syncGroupBatchBar(scope){
+  const set=groupSelection(scope),own=scope==='own';
+  const bar=$(own?'#own-gm-batch':'#gm-batch');if(!bar)return;
+  const count=bar.querySelector('.gm-batch-count');if(count)count.textContent='已选 '+set.size+' 个';
+  const del=bar.querySelector('[data-act="'+(own?'own-group-bulk-del':'group-bulk-del')+'"]');if(del)del.disabled=set.size===0;
+  const allBtn=bar.querySelector('[data-act="'+(own?'own-group-select-all':'group-select-all')+'"]');
+  if(allBtn){
+    const c=own?ownConv():null;
+    const names=own?(c?ownGroupsOf(c.id).map(g=>g.name):[]):state.groups.filter(g=>isPublicGroupDeletable(g.name)).map(g=>g.name);
+    allBtn.textContent=(names.length&&names.every(n=>set.has(n)))?'取消全选':'全选可删';
+  }
+}
+function groupBatchHTML(scope){
+  const set=groupSelection(scope),own=scope==='own';
+  const c=own?ownConv():null;
+  const names=own?(c?ownGroupsOf(c.id).map(g=>g.name):[]):state.groups.filter(g=>isPublicGroupDeletable(g.name)).map(g=>g.name);
+  const all=names.length>0&&names.every(n=>set.has(n));
+  return '<div class="gm-batch" id="'+(own?'own-gm-batch':'gm-batch')+'">'+
+    '<button class="mini-btn" data-act="'+(own?'own-group-select-all':'group-select-all')+'">'+(all?'取消全选':'全选可删')+'</button>'+
+    '<span class="gm-batch-count">已选 '+set.size+' 个</span>'+
+    '<button class="mini-btn danger" data-act="'+(own?'own-group-bulk-del':'group-bulk-del')+'"'+(set.size?'':' disabled')+'>删除所选</button>'+
+  '</div>';
+}
 /* v115：专属子分组管理弹窗——只操作当前联系人的分组，与公用分组管理完全隔离 */
 function ownGroupManagerHTML(){
   const c=ownConv();if(!c)return '';
-  const groups=ownGroupsOf(c.id);
+  const groups=ownGroupsOf(c.id),selected=groupSelection('own');
   const rows=groups.map(g=>{
     const n=state.cards.filter(x=>x.owner===c.id&&ownCardGroup(x)===g.name).length;
-    return '<div class="group-manage-row">'+
+    return '<div class="group-manage-row'+(selected.has(g.name)?' selected':'')+'">'+
+      '<input class="gm-checkbox" type="checkbox" data-role="own-group-check" data-name="'+esc(g.name)+'"'+(selected.has(g.name)?' checked':'')+' aria-label="选择分组">'+
       '<span class="gm-name">'+esc(g.name)+'</span>'+
       '<span class="gm-count">'+n+' 张</span>'+
       (g.name===OWN_DEFAULT_GROUP?'':'<button class="icon-btn" data-act="own-group-rename" data-name="'+esc(g.name)+'" aria-label="重命名">'+ic('edit',16)+'</button>')+
-      (g.name===OWN_DEFAULT_GROUP?'':'<button class="icon-btn danger" data-act="own-group-del" data-name="'+esc(g.name)+'" aria-label="删除">'+ic('trash',16)+'</button>')+
+      '<button class="icon-btn danger" data-act="own-group-del" data-name="'+esc(g.name)+'" aria-label="删除">'+ic('trash',16)+'</button>'+
     '</div>';
   }).join('');
   return '<div class="modal-card"><h3>分组管理 · '+(c.name||'对方')+'</h3>'+
     '<div class="group-manage">'+rows+'</div>'+
+    groupBatchHTML('own')+
     '<div class="field"><label>新建分组</label><div class="gm-new"><input class="text-input" data-role="new-own-group" placeholder="输入分组名称"><button class="mini-btn primary" data-act="own-group-add">'+ic('plus',14)+'新建</button></div></div>'+
+    '<div class="join-hint">勾选分组左侧方框可批量删除；「默认」也可删除，删除后不会再自动恢复。</div>'+
     '<div class="modal-actions"><button class="btn primary" data-act="modal-close">完成</button></div></div>';
 }
 /* 未读角标：系统消息落地时 +1；正在该会话聊天页查看时不计数。
@@ -1464,7 +1521,11 @@ function addCards(list){
     if(image&&!owner)group=STICKER_GROUP;
     else if(owner)group=contactGroupName(convById(owner));
     let subgroup=String(item.subgroup||OWN_DEFAULT_GROUP).trim().slice(0,40)||OWN_DEFAULT_GROUP;
-    if(owner&&!(state.ownGroups&&state.ownGroups[owner]||[]).some(g=>g.name===subgroup))subgroup=OWN_DEFAULT_GROUP;
+    if(owner){
+      const groups=ownGroupsOf(owner);
+      if(!groups.length)groups.push({name:OWN_FALLBACK_GROUP,blocked:false});
+      if(!groups.some(g=>g.name===subgroup)||(subgroup===OWN_DEFAULT_GROUP&&ownDefaultWasRemoved(owner)))subgroup=(groups[0]&&groups[0].name)||OWN_FALLBACK_GROUP;
+    }
     const text=String(item.text||(image?'表情包':'')).trim();
     if(!text&&!image)return;
     const k=cardDedupKey({image:image,text:text});
@@ -3523,6 +3584,22 @@ function buildScreens(){
 /* 底栏自愈：Android 深浅模式切换会重建 WebAPK 的 Activity，个别机型重建后
    body 的 hide-tabs 状态或 #tabbar 节点可能与当前页面不同步，导致对话列表页底栏消失。
    每次渲染/回到前台都校正一次：缺节点则补建，hide-tabs 严格由 ui.screen 决定，选中态对齐当前页。 */
+/* v206：按机型实测安全区并回写 CSS 变量。env() 在部分 WebView/独立 App 里返回 0，
+   仅靠 CSS 会把底栏压进手势区；这里用一个临时探针读取真实值，失败时保持 0，底栏仍完整贴底。 */
+function syncLayoutMetrics(){
+  const root=document.documentElement;
+  let safe=0;
+  try{
+    const probe=document.createElement('div');
+    probe.style.cssText='position:fixed;left:-9999px;bottom:0;width:1px;height:env(safe-area-inset-bottom,0px);pointer-events:none';
+    document.body.appendChild(probe);
+    const rect=probe.getBoundingClientRect?probe.getBoundingClientRect():null;
+    if(rect&&rect.height>0&&rect.height<200)safe=rect.height;
+    probe.remove();
+  }catch(e){}
+  if(root&&root.style&&root.style.setProperty)root.style.setProperty('--safe-bottom',Math.round(safe)+'px');
+  ensureTabbar();
+}
 function ensureTabbar(){
   const dev=$('.device');if(!dev)return;
   /* v107：以实际激活的页面节点为准。真机重建后 ui.screen 可能与 DOM 不同步，
@@ -3530,20 +3607,21 @@ function ensureTabbar(){
   const active=document.querySelector('.screen.active');
   const screen=active?active.id.replace(/^screen-/,'') : ui.screen;
   const chat=screen==='chat';
-  /* v195：底栏内容高度不再依赖 --tabh 变量。真机重建/主题切换后该变量可能被内联样式
-     覆盖成极小值，底栏会塌到只剩安全区，图标与文字被挤出屏幕（表现为"底栏看不到"）。
-     这里直接内联锁死 60px 内容区 + 安全区，双保险。 */
+  /* v206：底栏高度只锁 60px 内容区；安全区通过整条底栏上移处理，
+     不再塞进内部 padding。这样任何机型下图标+文字都完整落在可视区内。 */
   let bar=$('#tabbar');
   if(!bar||!dev.contains(bar)){dev.insertAdjacentHTML('beforeend',tabbarHTML());bar=$('#tabbar');}
   document.body.classList.toggle('hide-tabs',chat);
   if(bar&&!chat){
     try{
-      const h='calc(60px + env(safe-area-inset-bottom))';
-      bar.style.minHeight=h;bar.style.height=h;
+      bar.style.bottom='var(--safe-bottom)';
+      bar.style.minHeight='60px';bar.style.height='60px';bar.style.paddingBottom='0';
       $$('.tab',bar).forEach(t=>{t.style.height='60px';});
-      if(typeof bar.offsetHeight==='number'&&bar.offsetHeight<60){
+      const real=bar.getBoundingClientRect?bar.getBoundingClientRect().height:bar.offsetHeight;
+      if(typeof real==='number'&&real<59){
         bar.remove();dev.insertAdjacentHTML('beforeend',tabbarHTML());
-        bar=$('#tabbar');bar.style.minHeight=h;bar.style.height=h;
+        bar=$('#tabbar');bar.style.bottom='var(--safe-bottom)';
+        bar.style.minHeight='60px';bar.style.height='60px';bar.style.paddingBottom='0';
         $$('.tab',bar).forEach(t=>{t.style.height='60px';});
       }
     }catch(e){}
@@ -3880,6 +3958,9 @@ function renderCards(){
 function renderOwnCards(){
   const c=ownConv();
   if(!c){ui.ownConvId=null;go('chat');return;}
+  /* v207：默认分组被删掉后，旧筛选值不再指向不存在的分组，统一回到「全部」 */
+  if(ui.ownGroup===OWN_DEFAULT_GROUP&&ownDefaultWasRemoved(c.id))ui.ownGroup='全部';
+  if(ui.ownGroup!=='全部'&&!ownGroupsOf(c.id).some(g=>g.name===ui.ownGroup))ui.ownGroup='全部';
   const name=c.name||'对方';
   $('#screen-owncards').innerHTML=
     topbar('专属字卡 · '+name,
@@ -4032,11 +4113,13 @@ function openDiaryModal(key){
   '</div>');
 }
 function groupManagerHTML(){
+  const selected=groupSelection('public');
   const rows=state.groups.map(g=>{
     const n=state.cards.filter(c=>c.group===g.name).length;
     /* v109：专属分组名由联系人决定，与固定模块一样不可重命名/删除 */
-    const locked=isSpecialGroup(g.name)||isContactGroup(g.name);
-    return '<div class="group-manage-row">'+
+    const locked=!isPublicGroupDeletable(g.name);
+    return '<div class="group-manage-row'+(selected.has(g.name)?' selected':'')+'">'+
+      '<input class="gm-checkbox" type="checkbox" data-role="group-check" data-name="'+esc(g.name)+'"'+(selected.has(g.name)?' checked':'')+(locked?' disabled':'')+' aria-label="选择分组">'+
       '<span class="gm-name">'+esc(g.name)+(g.blocked?'<span class="gm-tag">已屏蔽</span>':'')+'</span>'+
       '<span class="gm-count">'+n+' 张</span>'+
       (locked?'':'<button class="icon-btn" data-act="group-rename" data-name="'+esc(g.name)+'" aria-label="重命名">'+ic('edit',16)+'</button>')+
@@ -4046,8 +4129,9 @@ function groupManagerHTML(){
   }).join('');
   return '<div class="modal-card"><h3>分组管理</h3>'+
     '<div class="group-manage">'+rows+'</div>'+
+    groupBatchHTML('public')+
     '<div class="field"><label>新建分组</label><div class="gm-new"><input class="text-input" data-role="new-group" placeholder="输入分组名称"><button class="mini-btn primary" data-act="group-add">'+ic('plus',14)+'新建</button></div></div>'+
-    '<div class="join-hint">自己新建的分组和其中的字卡都会保存，刷新后仍在原分组中。</div>'+
+    '<div class="join-hint">勾选分组左侧方框可批量删除，固定模块与专属分组不可选；自己新建的分组和其中的字卡都会保存，刷新后仍在原分组中。</div>'+
     '<div class="modal-actions"><button class="btn primary" data-act="modal-close">完成</button></div></div>';
 }
 function toggleRow(label,path){
@@ -4908,7 +4992,8 @@ function renderLetters(){
 function renderScreen(name){
   updateLetterBadge();updateConvTabBadge();
   /* 离开专属字卡库时清掉归属与筛选，避免污染公用字卡库 */
-  if(name!=='owncards'&&ui.screen==='owncards'){ui.ownConvId=null;ui.query='';ui.selected.clear();ui.ownFilter=TEXT_MODULE;ui.ownGroup='默认';}
+  if(name!=='owncards'&&ui.screen==='owncards'){ui.ownConvId=null;ui.query='';ui.selected.clear();ui.ownGroupSelected.clear();ui.ownFilter=TEXT_MODULE;ui.ownGroup='默认';}
+  if(name!=='cards'&&ui.screen==='cards')ui.groupSelected.clear();
   if(name!=='chat'&&ui.recording){
     const r=ui.recording;r.send=false;stopVoiceRecording();
     ui.recording=null;renderChat(true);
@@ -5031,7 +5116,7 @@ function openCardEditor(text,id){
       OWN_CATS.map(g=>'<option '+(g===curCat?'selected':'')+' value="'+esc(g)+'">'+esc(g)+'</option>').join('')+
     '</select><div class="poke-hint">选择图片保存时自动归入「'+esc(STICKER_GROUP)+'」分类</div></div>'+
     '<div class="field" style="margin-top:10px"><label>专属分组</label><select class="select" data-role="card-subgroup">'+
-      ownGroupsOf(own.id).map(g=>'<option '+(g.name===(card?ownCardGroup(card):(ui.ownGroup==='全部'?OWN_DEFAULT_GROUP:ui.ownGroup))?'selected':'')+' value="'+esc(g.name)+'">'+esc(g.name)+'</option>').join('')+
+      ownGroupsOf(own.id).map(g=>'<option '+(g.name===(card?ownCardGroup(card):(ui.ownGroup==='全部'?ownFallbackGroup(own.id):ui.ownGroup))?'selected':'')+' value="'+esc(g.name)+'">'+esc(g.name)+'</option>').join('')+
     '</select></div>':
     '<div class="field" style="margin-top:10px"><label>分组（表情包请用下方「选择图片」添加，会自动归入表情包分组）</label><select class="select" data-role="card-group">'+
       state.groups.filter(g=>g.name!==STICKER_GROUP&&!isContactGroup(g.name)).map(g=>'<option '+(g.name===cur?'selected':'')+' value="'+esc(g.name)+'">'+esc(g.name)+'</option>').join('')+
@@ -5140,11 +5225,16 @@ function ownScopedCards(list){
   if(!isOwnScreen())return list;
   const c=ownConv();if(!c)return list;
   const g=contactGroupName(c);
-  const current=ui.ownGroup==='全部'?OWN_DEFAULT_GROUP:ui.ownGroup;
   const groups=ownGroupsOf(c.id);
+  if(!groups.length)groups.push({name:OWN_FALLBACK_GROUP,blocked:false});
+  const fallback=groups[0].name;
+  let current=ui.ownGroup==='全部'?fallback:ui.ownGroup;
+  if(current===OWN_DEFAULT_GROUP&&ownDefaultWasRemoved(c.id))current=fallback;
   const ensureSubgroup=name=>{
     const n=String(name||'').trim().slice(0,40);
-    if(!n||n===OWN_DEFAULT_GROUP||n==='全部')return OWN_DEFAULT_GROUP;
+    if(!n||n==='全部')return fallback;
+    /* v207：文件里显式写着【默认】也不把用户主动删掉的默认分组带回来 */
+    if(n===OWN_DEFAULT_GROUP&&ownDefaultWasRemoved(c.id))return fallback;
     if(!groups.some(x=>x.name===n))groups.push({name:n,blocked:false});
     return n;
   };
@@ -5173,6 +5263,35 @@ function doImportCardsJSON(file){
     const newGroups=state.groups.filter(g=>!before.has(g.name)).length;
     renderCurrent();toast('JSON 导入 '+r.added+' 张'+(r.dup?' · 去重 '+r.dup+' 张':'')+(newGroups?' · 新增 '+newGroups+' 个分组':''));
   }).catch(()=>toast('读取失败'));
+}
+/* v207：批量删除分组的共用落地逻辑。删分组时连同组内字卡一起删除，
+   固定模块/联系人专属分组不参与；「默认」删除后写入持久化标记，刷新与重启都不再补回。 */
+function deletePublicGroups(names){
+  const list=Array.from(new Set(names.map(n=>String(n||'').trim())))
+    .filter(n=>isPublicGroupDeletable(n)&&state.groups.some(g=>g.name===n));
+  if(!list.length)return 0;
+  state.groups=state.groups.filter(g=>list.indexOf(g.name)<0);
+  state.cards=state.cards.filter(c=>list.indexOf(c.group)<0);
+  if(list.indexOf('默认')>=0)state.defaultGroupRemoved=true;
+  if(list.indexOf(ui.cardGroup)>=0)ui.cardGroup='全部';
+  ui.selected.clear();
+  return list.length;
+}
+function deleteOwnGroups(names){
+  const c=ownConv();if(!c)return 0;
+  const list=Array.from(new Set(names.map(n=>String(n||'').trim())))
+    .filter(n=>ownGroupsOf(c.id).some(g=>g.name===n));
+  if(!list.length)return 0;
+  if(list.indexOf(OWN_DEFAULT_GROUP)>=0){
+    state.ownDefaultRemoved=state.ownDefaultRemoved||{};
+    state.ownDefaultRemoved[c.id]=true;
+  }
+  if(state.ownGroups&&state.ownGroups[c.id])state.ownGroups[c.id]=state.ownGroups[c.id].filter(g=>list.indexOf(g.name)<0);
+  state.cards=state.cards.filter(x=>!(x.owner===c.id&&list.indexOf(ownCardGroup(x))>=0));
+  if(list.indexOf(ui.ownGroup)>=0)ui.ownGroup='全部';
+  if(ui.ownGroup===OWN_DEFAULT_GROUP&&ownDefaultWasRemoved(c.id))ui.ownGroup='全部';
+  ui.selected.clear();
+  return list.length;
 }
 const ACTIONS={
   'install-app':()=>{installApp();},
@@ -5694,7 +5813,8 @@ const ACTIONS={
     const catSel=$('[data-role=card-cat]',box);
     const cat=inOwn?(image?STICKER_GROUP:(catSel&&OWN_CATS.indexOf(catSel.value)>=0?catSel.value:ui.ownFilter)):null;
     const subSel=$('[data-role=card-subgroup]',box);
-    const subgroup=inOwn&&subSel&&ownGroupsOf(oc.id).some(g=>g.name===subSel.value)?subSel.value:OWN_DEFAULT_GROUP;
+    let subgroup=inOwn&&subSel&&ownGroupsOf(oc.id).some(g=>g.name===subSel.value)?subSel.value:ownFallbackGroup(oc.id);
+    if(inOwn&&subgroup===OWN_DEFAULT_GROUP&&ownDefaultWasRemoved(oc.id))subgroup=ownFallbackGroup(oc.id);
     const id=t.dataset.id;
     if(id){
       const text=raw.trim();
@@ -5761,15 +5881,20 @@ const ACTIONS={
   'card-bulk-clear':()=>{ui.selected.clear();renderCardList();},
   'card-filter':t=>{ui.filter=t.dataset.name;renderCards();},
   'owncard-filter':t=>{ui.ownFilter=t.dataset.name;ui.selected.clear();renderOwnCards();},
-  'owncard-group-manage':()=>{if(!ownConv()){toast('请先进入某位联系人的专属字卡');return;}showModal(ownGroupManagerHTML());},
+  'owncard-group-manage':()=>{if(!ownConv()){toast('请先进入某位联系人的专属字卡');return;}ui.ownGroupSelected.clear();showModal(ownGroupManagerHTML());},
   'own-group-add':()=>{
     const c=ownConv();if(!c)return;
     const v=readInputValue('new-own-group').trim().slice(0,40);
     if(!v){toast('请输入名称');return;}
-    if(v===OWN_DEFAULT_GROUP){toast('「默认」为内置分组');return;}
-    if(ownGroupsOf(c.id).some(g=>g.name===v)){toast('分组已存在');return;}
-    ownGroupsOf(c.id).push({name:v,blocked:false});
-    saveState();flushSave();renderCurrent();showModal(ownGroupManagerHTML());toast('分组已创建');
+    if(v===OWN_DEFAULT_GROUP){
+      if(!ownDefaultWasRemoved(c.id)){toast('分组已存在');return;}
+      state.ownDefaultRemoved[c.id]=false;ownGroupsOf(c.id);  /* 用户主动重建，恢复正常补回机制 */
+    }else{
+      if(ownGroupsOf(c.id).some(g=>g.name===v)){toast('分组已存在');return;}
+      ownGroupsOf(c.id).push({name:v,blocked:false});
+    }
+    ui.ownGroupSelected.clear();
+    saveState();flushSave();renderCurrent();showModal(ownGroupManagerHTML());toast(v===OWN_DEFAULT_GROUP?'默认分组已恢复':'分组已创建');
   },
   'own-group-rename':t=>{
     const c=ownConv();if(!c)return;
@@ -5784,21 +5909,43 @@ const ACTIONS={
     const old=t.dataset.old,v=readInputValue('rename-own-group').trim().slice(0,40);
     if(!v){toast('请输入名称');return;}
     if(v===old){showModal(ownGroupManagerHTML());return;}
-    if(v===OWN_DEFAULT_GROUP||ownGroupsOf(c.id).some(g=>g.name===v)){toast('分组已存在或为内置分组');return;}
-    const g=ownGroupsOf(c.id).find(x=>x.name===old);if(g)g.name=v;
+    if((v===OWN_DEFAULT_GROUP&&!ownDefaultWasRemoved(c.id))||(v!==OWN_DEFAULT_GROUP&&ownGroupsOf(c.id).some(g=>g.name===v))){toast('分组已存在或为内置分组');return;}
+    const g=ownGroupsOf(c.id).find(x=>x.name===old);if(!g)return;
+    g.name=v;
+    if(v===OWN_DEFAULT_GROUP)state.ownDefaultRemoved[c.id]=false;
+    if(old===OWN_DEFAULT_GROUP&&v!==OWN_DEFAULT_GROUP)state.ownDefaultRemoved[c.id]=true;
     state.cards.forEach(x=>{if(x.owner===c.id&&ownCardGroup(x)===old)x.subgroup=v;});
     if(ui.ownGroup===old)ui.ownGroup=v;
+    ui.ownGroupSelected.clear();
     saveState();renderCurrent();showModal(ownGroupManagerHTML());toast('已重命名');
   },
   'own-group-del':t=>{
     const c=ownConv();if(!c)return;
     const name=t.dataset.name;
-    if(name===OWN_DEFAULT_GROUP){toast('默认分组不可删除');return;}
-    confirmBox('删除分组','「'+name+'」里的专属字卡会一并删除，确定继续？',()=>{
-      if(state.ownGroups&&state.ownGroups[c.id])state.ownGroups[c.id]=state.ownGroups[c.id].filter(g=>g.name!==name);
-      state.cards=state.cards.filter(x=>!(x.owner===c.id&&ownCardGroup(x)===name));
-      if(ui.ownGroup===name)ui.ownGroup='全部';
-      ui.selected.clear();saveState();renderCurrent();showModal(ownGroupManagerHTML());toast('已删除分组');
+    const extra=name===OWN_DEFAULT_GROUP?'（默认分组删除后不会再自动恢复）':'';
+    confirmBox('删除分组','「'+name+'」里的专属字卡会一并删除'+extra+'，确定继续？',()=>{
+      deleteOwnGroups([name]);
+      ui.ownGroupSelected.clear();
+      saveState();flushSave();renderCurrent();showModal(ownGroupManagerHTML());toast('已删除分组');
+    });
+  },
+  'own-group-select-all':()=>{
+    const c=ownConv();if(!c)return;
+    const names=ownGroupsOf(c.id).map(g=>g.name),set=groupSelection('own');
+    const all=names.length>0&&names.every(n=>set.has(n));
+    set.clear();if(!all)names.forEach(n=>set.add(n));
+    showModal(ownGroupManagerHTML());
+  },
+  'own-group-bulk-del':()=>{
+    const c=ownConv();if(!c)return;
+    const names=Array.from(groupSelection('own'));
+    if(!names.length){toast('请先勾选分组');return;}
+    const label=names.map(n=>'「'+n+'」').join('、');
+    const extra=names.indexOf(OWN_DEFAULT_GROUP)>=0?'（含默认分组，删除后不会再自动恢复）':'';
+    confirmBox('批量删除分组',label+extra+'及其专属字卡会一并删除，确定继续？',()=>{
+      const n=deleteOwnGroups(names);
+      ui.ownGroupSelected.clear();
+      saveState();flushSave();renderCurrent();showModal(ownGroupManagerHTML());toast('已删除 '+n+' 个分组');
     });
   },
   'card-menu':()=>openMenu([
@@ -5867,6 +6014,7 @@ const ACTIONS={
     if(state.groups.some(g=>g.name===v)){toast('分组已存在');return;}
     state.groups.push({name:v,blocked:false});
     if(v==='默认')state.defaultGroupRemoved=false;  /* 用户主动重建默认分组，恢复正常补回机制 */
+    ui.groupSelected.clear();
     saveState();flushSave();renderCurrent();  /* v139：立即写盘，避免 iOS 切后台丢分组 */
     showModal(groupManagerHTML());toast('分组已创建');
   },
@@ -5888,6 +6036,7 @@ const ACTIONS={
     state.cards.forEach(c=>{if(c.group===old)c.group=v;});
     if(v==='默认')state.defaultGroupRemoved=false;  /* 重命名回默认分组，恢复正常补回机制 */
     if(ui.cardGroup===old)ui.cardGroup=v;
+    ui.groupSelected.clear();
     saveState();renderCurrent();showModal(groupManagerHTML());toast('已重命名');
   },
   'group-block':t=>{
@@ -5895,16 +6044,30 @@ const ACTIONS={
   },
   'group-del':t=>{
     const name=t.dataset.name;
-    if(isSpecialGroup(name)||isContactGroup(name)){toast('该分组不可删除');return;}
+    if(!isPublicGroupDeletable(name)){toast('该分组不可删除');return;}
     confirmBox('删除分组','「'+name+'」及其字卡将被删除，确定继续？',()=>{
-      state.groups=state.groups.filter(g=>g.name!==name);
-      state.cards=state.cards.filter(c=>c.group!==name);
-      if(name==='默认')state.defaultGroupRemoved=true;  /* 记住用户主动删除，后续加载不再补回 */
-      if(ui.cardGroup===name)ui.cardGroup='全部';
+      deletePublicGroups([name]);
+      ui.groupSelected.clear();
       saveState();renderCurrent();toast('已删除分组');
     });
   },
-  'card-group-manage':()=>showModal(groupManagerHTML()),
+  'group-select-all':()=>{
+    const names=state.groups.filter(g=>isPublicGroupDeletable(g.name)).map(g=>g.name),set=groupSelection('public');
+    const all=names.length>0&&names.every(n=>set.has(n));
+    set.clear();if(!all)names.forEach(n=>set.add(n));
+    showModal(groupManagerHTML());
+  },
+  'group-bulk-del':()=>{
+    const names=Array.from(groupSelection('public'));
+    if(!names.length){toast('请先勾选分组');return;}
+    const label=names.map(n=>'「'+n+'」').join('、');
+    confirmBox('批量删除分组',label+'及其字卡将被删除，确定继续？',()=>{
+      const n=deletePublicGroups(names);
+      ui.groupSelected.clear();
+      saveState();renderCurrent();showModal(groupManagerHTML());toast('已删除 '+n+' 个分组');
+    });
+  },
+  'card-group-manage':()=>{ui.groupSelected.clear();showModal(groupManagerHTML());},
   'theme-set':t=>{const v=t.dataset.val;if(androidStandalone()&&v==='auto')return;state.config.theme=v;saveState();applyAppearance();renderCurrent();},
   /* v173：整体配色即时生效。暗黑模式下变量不会写入，切回浅色后自动恢复所选配色 */
   'palette-set':t=>{const v=t.dataset.val;if(v!==DEFAULT_PALETTE&&!paletteById(v))return;state.config.palette=v;saveState();applyAppearance();renderCurrent();toast('配色已切换');},
@@ -6034,6 +6197,7 @@ function purgeConversation(id){
   const validContactGroups=new Set(state.cards.filter(c=>c.owner).map(c=>c.group));
   state.groups=(state.groups||[]).filter(g=>g.name!==oldGroup&&(!isContactGroup(g.name)||validContactGroups.has(g.name)));
   if(state.ownGroups)delete state.ownGroups[id];
+  if(state.ownDefaultRemoved)delete state.ownDefaultRemoved[id];
   /* v123：删除联系人时同步移除其专属灵感拾取，公共灵感与其他联系人的分类不受影响 */
   state.inspiration=(state.inspiration||[]).filter(c=>c.owner!==id);
   if(ui.inspFilter===id)ui.inspFilter='global';
@@ -6118,6 +6282,18 @@ function onClick(e){
 }
 function onChange(e){
   const t=e.target;
+  if(t.dataset&&t.dataset.role==='group-check'){
+    const set=groupSelection('public');
+    if(t.checked)set.add(t.dataset.name);else set.delete(t.dataset.name);
+    const row=t.closest&&t.closest('.group-manage-row');if(row)row.classList.toggle('selected',t.checked);
+    syncGroupBatchBar('public');return;
+  }
+  if(t.dataset&&t.dataset.role==='own-group-check'){
+    const set=groupSelection('own');
+    if(t.checked)set.add(t.dataset.name);else set.delete(t.dataset.name);
+    const row=t.closest&&t.closest('.group-manage-row');if(row)row.classList.toggle('selected',t.checked);
+    syncGroupBatchBar('own');return;
+  }
   if(t.matches('[data-bind]')){
     let v=t.value;
     if(t.type==='checkbox')v=t.checked;
@@ -6298,17 +6474,17 @@ function bindEvents(){
     renderScreen(target);
   });
   /* 屏幕旋转或窗口尺寸变化后，把通话缩略窗重新限制回手机容器内 */
-  window.addEventListener('resize',()=>{if(ui.call&&ui.call.mini)renderCall();});
-  window.addEventListener('orientationchange',()=>{if(ui.call&&ui.call.mini)renderCall();});
+  window.addEventListener('resize',()=>{syncLayoutMetrics();if(ui.call&&ui.call.mini)renderCall();});
+  window.addEventListener('orientationchange',()=>{syncLayoutMetrics();if(ui.call&&ui.call.mini)renderCall();});
   window.addEventListener('beforeunload',()=>{saveLetterDraft();flushSave();});
   const syncSystemTheme=()=>{if(state.config.theme==='auto')applyAppearance();ensureTabbar();setTimeout(ensureTabbar,0);};
   document.addEventListener('visibilitychange',()=>{
     if(document.hidden){saveLetterDraft();flushSave();syncSWConfig();return;}
     /* 回到前台：Wake Lock 在页面隐藏时会被系统自动释放，需重新申请；心跳在后台仍持续运行 */
     if(state.config.keepAlive)requestWakeLock();
-    syncSWConfig();syncSystemTheme();reconcileBackground();reconcileAutoHangup();renderCurrent();
+    syncSWConfig();syncSystemTheme();syncLayoutMetrics();reconcileBackground();reconcileAutoHangup();renderCurrent();
   });
-  window.addEventListener('pageshow',syncSystemTheme);
+  window.addEventListener('pageshow',()=>{syncSystemTheme();syncLayoutMetrics();});
   if('serviceWorker' in navigator){
     navigator.serviceWorker.addEventListener('message',e=>{
       if(e.data&&e.data.type==='proactive-tick')reconcileBackground();
@@ -6385,10 +6561,10 @@ async function init(){
     applyAppearance();
     afterSplash();
   }else startSplash(afterSplash);
-  /* v107：主题切换重建后布局在下一帧才稳定，补几次自愈确保底栏节点与显隐正确 */
-  ensureTabbar();
-  if(window.requestAnimationFrame)requestAnimationFrame(ensureTabbar);
-  setTimeout(ensureTabbar,300);
+  /* v107/v206：主题切换重建后布局在下一帧才稳定，补几次自愈确保底栏节点、显隐与安全区正确 */
+  syncLayoutMetrics();
+  if(window.requestAnimationFrame)requestAnimationFrame(syncLayoutMetrics);
+  setTimeout(syncLayoutMetrics,300);
   /* 刷新快照为当前状态与系统主题，保证下次冷启动不会误判为主题重建。
      聊天页重建恢复时必须显式写回原滚动位置，否则会被 renderScreen 的贴底值覆盖。 */
   saveNav(restoreScroll!=null?{screen:screen,convId:ui.convId,scroll:restoreScroll}:{screen:screen,convId:ui.convId});

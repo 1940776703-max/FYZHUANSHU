@@ -12,8 +12,12 @@ html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;overscroll-b
   --meta-fs:9px; /* 已读状态与消息时间戳共用的小字号 */
   --accent:#8c8c8c;
   --tabh:60px;
+  --safe-bottom:0px; /* v206：底栏安全区统一从这里取，JS 会按机型实测回写 */
   color-scheme:light;
 }
+/* 旧版 iOS 用 constant，新版用 env；两者都不可用时保持 0，底栏仍完整贴底显示 */
+@supports (bottom:constant(safe-area-inset-bottom)){:root{--safe-bottom:constant(safe-area-inset-bottom,0px)}}
+@supports (bottom:env(safe-area-inset-bottom)){:root{--safe-bottom:env(safe-area-inset-bottom,0px)}}
 :root[data-theme="light"]{
   color-scheme:light;
   --outer:#ededed;
@@ -101,22 +105,23 @@ svg{display:block;flex:none}
    统一锁定为 100vh（布局视口高度，不随地址栏变化），保证界面不再跳动。 */
 .device{
   position:relative;width:min(100%,430px);
-  height:100vh;min-height:0;margin:0 auto;background:var(--bg);
+  /* v206：100vh 在部分机型（尤其 WebView/独立 App）会大于真实可视高度，
+     导致贴底元素被顶出屏幕。html/body 已是 fixed:inset:0，这里用 100% 精确贴合可视区。 */
+  height:100vh;height:100%;max-height:100%;min-height:0;margin:0 auto;background:var(--bg);
   overflow:hidden;isolation:isolate;box-shadow:0 0 90px rgba(0,0,0,.09);
 }
 #app{height:100%}
-.screen{display:none;height:100%;min-height:0;flex-direction:column;padding-bottom:calc(60px + env(safe-area-inset-bottom))}
+.screen{display:none;height:100%;min-height:0;flex-direction:column;padding-bottom:calc(60px + var(--safe-bottom))}
 .screen.active{display:flex}
 .scroll-area{flex:1;min-height:0;overflow-y:auto;padding:0 18px 40px;-webkit-overflow-scrolling:touch}
 
 /* ---------- bottom tabs ---------- */
 .tabbar{
-  position:absolute;left:0;right:0;bottom:0;z-index:40;
-  /* v195：底栏内容高度写死 60px，不再依赖 --tabh 变量。
-     真机上即便变量被主题重建/内联样式覆盖，底栏也不会塌成只剩安全区高度、把图标文字挤出屏幕。 */
-  height:calc(60px + env(safe-area-inset-bottom));
-  min-height:calc(60px + env(safe-area-inset-bottom));
-  padding-bottom:env(safe-area-inset-bottom);
+  position:absolute;left:0;right:0;bottom:var(--safe-bottom);z-index:40;
+  /* v206：安全区改为“整条底栏上移”，而不是塞进底栏内部 padding。
+     部分 WebView 里 padding-bottom 会让图标文字落进安全区甚至被裁掉；
+     bottom+安全区能保证 60px 内容区始终完整落在可视区域内。 */
+  height:60px;min-height:60px;padding-bottom:0;
   display:grid;grid-auto-flow:column;grid-auto-columns:1fr;
   background:var(--surface);border-top:1px solid var(--line);
 }
@@ -902,6 +907,12 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
 .group-manage{margin:0 -4px}
 .group-manage-row{display:flex;align-items:center;gap:6px;padding:9px 4px;border-bottom:1px solid var(--line)}
 .group-manage-row:last-child{border-bottom:0}
+.group-manage-row.selected{background:var(--surface-2)}
+.gm-checkbox{width:18px;height:18px;flex:none;margin:0;accent-color:var(--accent);cursor:pointer}
+.gm-checkbox:disabled{opacity:.35;cursor:default}
+.gm-batch{display:flex;align-items:center;gap:8px;padding:10px 4px 4px;border-top:1px solid var(--line);margin-top:4px}
+.gm-batch-count{flex:1;font-size:11px;color:var(--muted)}
+.gm-batch .mini-btn:disabled{opacity:.4}
 .group-manage-row .gm-name{flex:1;font-size:13px;display:flex;align-items:center;gap:7px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .group-manage-row .gm-tag{font-size:9px;color:var(--muted);border:1px solid var(--line);padding:2px 6px;border-radius:8px;flex:none}
 .group-manage-row .gm-count{font-size:10px;color:var(--muted);flex:none}
