@@ -394,7 +394,7 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
 .bubble{
   font-family:var(--font-bubble);
   position:relative;
-  padding:8px 12px;border-radius:6px;font-size:1em;line-height:1.4;
+  padding:6px 8px;border-radius:4px;font-size:.92em;line-height:1.4;  /* v209：整体缩小两档，颜色不变 */
   word-break:break-word;white-space:pre-wrap;
   background:var(--bubble-theirs);color:var(--text);border:1px solid var(--line);
   box-shadow:0 1px 2px rgba(0,0,0,.03);
@@ -407,20 +407,22 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
    border 三角天然是干净实心小尖角，不依赖层叠上下文，无描边层可露。
    只替换形状——颜色全部沿用项目 var(--bubble-theirs)/var(--bubble-mine)，一行未改；
    top:10px 使三角尖中心 y=10+6=16=32px 头像中心，多行/单行/矮表情恒与头像对齐；
+   v209：气泡整体缩小两档（padding 8/12→6/8、圆角 6→4、字号 1em→.92em），尾巴同比缩小为半高 4px，
+   top:12px 使尖中心 y=12+4=16 仍落在头像中心，对齐关系不变；
    v204：对方气泡主体有 1px var(--line) 边框，其尾巴原先只有气泡填充色、白底上隐形且无描边；
    用 drop-shadow 沿三角左/上/下三个方向投 1px var(--line) 描边（贴气泡的右侧不投影），
    描边只沿尖角外侧、根部与气泡边框连成一体，不新增伪元素、无竖线框/空心框；
    我方气泡边框透明，尾巴不加描边。自定义气泡样式时隐藏。 */
 .msg-in .bubble:after{
-  content:"";position:absolute;top:10px;left:-6px;width:0;height:0;
-  border-style:solid;border-width:6px 6px 6px 0;
+  content:"";position:absolute;top:12px;left:-4px;width:0;height:0;
+  border-style:solid;border-width:4px 4px 4px 0;
   border-color:transparent var(--bubble-theirs) transparent transparent;
   filter:drop-shadow(-1px 0 0 var(--line)) drop-shadow(0 -1px 0 var(--line)) drop-shadow(0 1px 0 var(--line));
   pointer-events:none;
 }
 .msg-out .bubble:after{
-  content:"";position:absolute;top:10px;right:-6px;width:0;height:0;
-  border-style:solid;border-width:6px 0 6px 6px;
+  content:"";position:absolute;top:12px;right:-4px;width:0;height:0;
+  border-style:solid;border-width:4px 0 4px 4px;
   border-color:transparent transparent transparent var(--bubble-mine);
   pointer-events:none;
 }
@@ -985,6 +987,9 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
 .stat-log-dur{color:var(--text)}
 .stat-pager{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-top:12px;font-size:12px;color:var(--muted)}
 .stat-pager .mini-btn:disabled{opacity:.4}
+.stat-contact-pick{display:flex;align-items:center;gap:10px;margin:2px 0 14px}
+.stat-contact-pick label{font-size:12px;color:var(--muted);flex:none}
+.stat-contact-pick .select{flex:1;min-width:0;padding:9px 30px 9px 12px;font-size:16px}
 .stat-hint{font-size:11px;color:var(--muted);margin:10px 0 12px;line-height:1.6}
 .stat-month-nav{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px;color:var(--text)}
 .stat-month-nav .mini-btn:disabled{opacity:.4}

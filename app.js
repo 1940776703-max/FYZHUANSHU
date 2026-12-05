@@ -283,7 +283,7 @@ const EMOJI_TEXTS=Array.from(new Set([
 /* 已移除的 emoji；normalize 时据此清理老数据中的对应字卡（v97 起含心形整组，v98 起含 🤢 🤮） */
 const LEGACY_EMOJI_TEXTS='👋 🤚 🖐 ✋ 🖖 👌 🤏 ✌️ 🤞 🤟 🤘 🤙 👈 👉 👆 👇 ☝️ 👍 👎 ✊ 👊 🤛 🤜 🙌 👏 🙏 💪 🤝 👀 💋 👄 👅 👦 👧 👨 👩 🧑 👴 👵 👶 🧒 👮 👷 🎅 🤶 🧙 🧛 🧟 🧞 🧝 👼 😈 👿 💀 👻 🤖 🐶 🐱 🐭 🐹 🐰 🦊 🐻 🐼 🐨 🐯 🦁 🐮 🐷 🐸 🐵 🐔 🐧 🐦 🦆 🦉 🦇 🐺 🐗 🐴 🦄 🐝 🐛 🐜 🕷 🐢 🐙 🐠 🐟 🐬 🐳 🐋 🦈 🐊 🐆 🦓 🦌 🦕 🐍 🦖 🐚 🌱 🌿 🍀 🌵 🌴 🌳 🌲 🌸 🌺 🌻 🌼 🌷 🍁 🍂 🍃 🍎 🍐 🍊 🍋 🍌 🍉 🍇 🍓 🫐 🍒 🍑 🥭 🍍 🥥 🥝 🍅 🍆 🥑 🥦 🥕 🌽 🌶 🥒 🍄 🥔 🍞 🧀 🥚 🍳 🥞 🧇 🥐 🥯 🍕 🍔 🍟 🌭 🥪 🥗 🍝 🍜 🍲 🍛 🍣 🍱 🍤 🍙 🍚 ☕ 🍵 🧃 🥤 🍺 🍷 🍻 🥂 🍾 🍦 🍪 🍫 🍬 🍭 🍰 🎂 🍮 🍯 🍿 🧂 ⚽ 🏀 🏈 ⚾ 🎾 🏐 🏓 🏸 🏒 🏑 🏉 🎱 🎯 🎮 🎲 🎨 🎭 🎤 🎧 🎼 🎵 🎶 🎬 🎥 📷 📸 📹 🏆 🥇 🥈 🥉 🏅 🎖 🏊 🏄 🚴 🏃 🚶 🧘 🏋 🚣 🏇 ⛷ 🏂 🪂 🤺 🥋 🥊 🎣 🧗 🚵 🏌 ⛳ 🚗 🚕 🚌 🏎 🚑 🚒 🚓 🚔 🚨 🚲 🛵 🏍 🚂 🚆 🚇 🚊 ✈️ 🛫 🛬 🚀 🛸 🚁 ⛵ 🚤 🛶 🚢 ⚓ 🚉 🗺 🧭 🏔 ⛰ 🌋 🏖 🏝 🏜 🏙 🌆 🌃 🌌 🌍 🌎 🌏 🗽 🗼 🏰 🏯 🛕 ⛪ 🕌 🏠 🏡 🏢 🏥 🏫 🏦 🏛 ⛺ 🏕 💡 🔦 🕯 📱 💻 ⌨ 🖥 🖨 📺 📻 🎙 ⏰ ⏳ ⌛ ⌚ 📅 📆 🗓 📌 📍 📎 ✂️ 📏 📐 📝 ✏️ 🖊 🖌 📚 📖 📜 📃 📄 📋 📁 📂 🗂 🗄 🔒 🔓 🔑 🔐 🔏 📔 📕 📗 📘 📙 📓 📒 🧾 💰 💴 💵 💶 💳 💸 💎 🏧 📈 📉 💹 ⚖️ 🔧 🔨 ⚙️ 🛠 🔩 🔗 ⛓ 🧲 🔬 🔭 🧪 🧬 🔮 🪄 🎩 👑 💍 💐 🎁 🎈 🎊 🏷 🎫 🎟 🧧 🧨 🧯 🧹 🧺 🧻 🧼 🧽 🚮 ♻️ ⚠️ 🚫 ⛔ ✅ ❌ ❗ ❓ 💯 ‼️ ⁉️ 🔅 🔆 ♨️ 💧 🔥 🌊 ❄️ 🌤 ⛅ 🌥 ☁️ 🌧 ⛈ 🌩 🌨 🌀 🌪 🌫 🌬 ☂️ ☃️ ⛄ ⚡ 🔋 🔌 ✨ ⭐ 🌠 ☄️ 🌈 🌙 🌛 🌜 ☀️ ♠️ ♦️ ♣️ 🃏 🎴 🀄 ✳️ ✴️ ❇️ 🔱 ⚜️ 🕊 🏳 🏴 🇨🇳 🇺🇸 🇯🇵 🇰🇷 🇬🇧 🇫🇷 🇩🇪 🇮🇹 🇪🇸 🇨🇦 🇦🇺 🇧🇷 🇮🇳 🇷🇺 ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 🤎 💔 💕 💞 💓 💗 💖 💘 💝 💟 ❣️ ♥️ 🤢 🤮'.split(' ');
 /* 情绪反应面板固定这 8 个，与字卡库/灵感拾取中用户新增的 emoji 完全无关 */
-const REACTION_EMOJIS=Object.freeze(['😀','😂','🥰','😎','🤔','😭','👍','🎉']);
+const REACTION_EMOJIS=Object.freeze(['😆','😭','🥰','😎','😋','❤️','💢','👍']);
 /* 日历小记：心情贴纸固定 8 个 emoji（不可增改），心情状态默认 12 种（用户可自行添加，添加后系统共用） */
 const DIARY_MOOD_EMOJIS=Object.freeze(['😊','🥰','😎','🤔','😢','😠','😴','🥳']);
 const DEFAULT_DIARY_STATUSES=Object.freeze(['开心','心动','平静','想念','疲惫','委屈','惊喜','感动','安心','期待','难过','满足']);
@@ -1075,7 +1075,7 @@ function flushSave(){
 function saveState(){clearTimeout(saveTimer);saveTimer=setTimeout(flushSave,100);}
 
 /* ----------------------------------------------------------- small pieces */
-const ui={screen:'conversations',convId:null,draft:'',draftConv:null,draftComposing:false,typing:false,typingConv:null,typingText:'正在输入',peek:new Set(),locatedId:null,selected:new Set(),groupSelected:new Set(),ownGroupSelected:new Set(),filter:TEXT_MODULE,cardGroup:'全部',query:'',moveTargets:[],pendingConfirm:null,replyTimers:{},replyBatch:{},userMsgTick:{},replyCheckTimers:{},proTimer:null,nextProactiveAt:0,keepAliveTimer:null,wakeLock:null,wakeLockGen:0,toastTimer:null,recording:null,voiceAudio:null,voicePlayingId:null,profileTarget:null,contactDraft:null,editingContactId:null,chatFrom:null,longPressAt:0,lastPokeTap:0,cardImages:[],cssDraft:null,quizDraft:null,quizEditingId:null,quizTimers:{},reactionTimers:{},quoteTarget:null,call:null,callTimer:null,callIncomingTimer:null,callConnectTimer:null,callAutoHangTimer:null,callMissTimer:null,callMiniDrag:null,plusOpen:false,calYear:0,calMonth:0,calDay:null,diaryEmoji:null,diaryStatus:null,diaryText:'',diaryTimer:null,diaryNextAt:0,letterDraft:null,letterTo:null,letterView:'list',letterActiveId:null,letterTimers:{},letterQuoteExpanded:false,letterDraftExit:null,letterComposeOpen:false,letterReplyTo:null,keepAliveExampleAt:0,keepAliveExampleDue:0,ownConvId:null,ownFilter:TEXT_MODULE,ownGroup:'默认',inspFilter:'global',inputCache:{},wordStatMonth:'',callLogPage:0,chatVisible:{},chatLoadingMore:false};
+const ui={screen:'conversations',convId:null,draft:'',draftConv:null,draftComposing:false,typing:false,typingConv:null,typingText:'正在输入',peek:new Set(),locatedId:null,selected:new Set(),groupSelected:new Set(),ownGroupSelected:new Set(),filter:TEXT_MODULE,cardGroup:'全部',query:'',moveTargets:[],pendingConfirm:null,replyTimers:{},replyBatch:{},userMsgTick:{},replyCheckTimers:{},proTimer:null,nextProactiveAt:0,keepAliveTimer:null,wakeLock:null,wakeLockGen:0,toastTimer:null,recording:null,voiceAudio:null,voicePlayingId:null,profileTarget:null,contactDraft:null,editingContactId:null,chatFrom:null,longPressAt:0,lastPokeTap:0,cardImages:[],cssDraft:null,quizDraft:null,quizEditingId:null,quizTimers:{},reactionTimers:{},quoteTarget:null,call:null,callTimer:null,callIncomingTimer:null,callConnectTimer:null,callAutoHangTimer:null,callMissTimer:null,callMiniDrag:null,plusOpen:false,calYear:0,calMonth:0,calDay:null,diaryEmoji:null,diaryStatus:null,diaryText:'',diaryTimer:null,diaryNextAt:0,letterDraft:null,letterTo:null,letterView:'list',letterActiveId:null,letterTimers:{},letterQuoteExpanded:false,letterDraftExit:null,letterComposeOpen:false,letterReplyTo:null,keepAliveExampleAt:0,keepAliveExampleDue:0,ownConvId:null,ownFilter:TEXT_MODULE,ownGroup:'默认',inspFilter:'global',inputCache:{},wordStatMonth:'',wordStatConv:'',callLogPage:0,chatVisible:{},chatLoadingMore:false};
 /* v139：iOS 上中文输入法组合期间点击按钮会让输入框先失焦并把未上屏文本清空，
    导致 group-add 等从 DOM 读到空值而判定「请输入名称」。这里在 input / compositionend
    阶段把弹窗输入框的值实时缓存，按钮读取时以缓存兜底，避免 iOS 上添加分组失败。 */
@@ -4353,10 +4353,15 @@ function segmentWords(text){
   });
   return tokens;
 }
-/* 从全部会话消息里按自然月统计双方各自的高频词（Top10）。
+/* v208：剔除文本中的 emoji 字符（含变体选择符、零宽连接、肤色、旗帜、keycap），
+   使表情符号不参与词汇频率统计；普通中英文文字不受影响。 */
+const EMOJI_RE=/[\p{Extended_Pictographic}\uFE0F\u200D\u{1F3FB}-\u{1F3FF}\u{1F1E6}-\u{1F1FF}\u20E3]/gu;
+function stripEmoji(text){return String(text||'').replace(EMOJI_RE,'');}
+/* 从会话消息里按自然月统计双方各自的高频词（Top10）。
    role='user' 归为「我方」，role='other' 归为「对方」；只统计纯文字消息，
-   排除 call-end/quiz/poke/ignored 等系统提示类，以及图片/语音消息。 */
-function wordStatsByMonth(){
+   排除 call-end/quiz/poke/ignored 等系统提示类，以及表情包/图片/语音消息。
+   v208：convId 非空时只统计该联系人；空串表示全部联系人。 */
+function wordStatsByMonth(convId){
   const months={};
   const bump=(role,word,ym)=>{
     const side=role==='user'?'me':'other';
@@ -4365,13 +4370,16 @@ function wordStatsByMonth(){
     if(side==='me')m.meTotal++;else m.otherTotal++;
   };
   (state.conversations||[]).forEach(conv=>{
+    if(convId&&conv.id!==convId)return;   /* v208：按所选联系人过滤，空串统计全部 */
     convMessages(conv).forEach(msg=>{
       if(msg.type&&msg.type!=='quiz')return;   /* 系统提示/拍一拍/图片/语音不计；问卷文案计入 */
-      if(!msg.text||!String(msg.text).trim())return;
+      if(msg.image||msg.audio)return;           /* v208：表情包与图片/语音消息不计入统计 */
+      const text=stripEmoji(msg.text);          /* v208：剔除 emoji 后再分词 */
+      if(!text.trim())return;
       const d=new Date(Number(msg.ts)||0);
       if(isNaN(d.getTime()))return;
       const ym=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');
-      const words=segmentWords(String(msg.text));
+      const words=segmentWords(text);
       if(!words.length)return;
       words.forEach(w=>bump(msg.role,w,ym));
     });
@@ -4418,12 +4426,26 @@ function showCallLogModal(){
     '<div class="stat-list">'+body+'</div>'+
     '<div class="modal-actions"><button class="btn primary" data-act="modal-close">关闭</button></div></div>');
 }
-/* 词汇频率统计弹窗：自然月切换，分别展示我方/对方各自 Top10。 */
+/* 词汇频率统计弹窗：联系人切换 + 自然月切换，分别展示我方/对方各自 Top10。 */
+function wordStatConvOptions(){
+  const cur=ui.wordStatConv||'';
+  const opts=['<option value=""'+(cur?'':' selected')+'>全部联系人</option>'];
+  (state.conversations||[]).forEach(c=>{
+    opts.push('<option value="'+esc(c.id)+'"'+(cur===c.id?' selected':'')+'>'+esc(c.name||'对方')+'</option>');
+  });
+  return opts.join('');
+}
 function showWordStatModal(){
-  const stats=wordStatsByMonth();
+  /* v208：所选联系人若已删除，回退到全部 */
+  if(ui.wordStatConv&&!(state.conversations||[]).some(c=>c.id===ui.wordStatConv))ui.wordStatConv='';
+  const pick='<div class="stat-contact-pick"><label for="wordstat-conv">统计对象</label>'+
+    '<select id="wordstat-conv" class="select" data-role="wordstat-conv">'+wordStatConvOptions()+'</select></div>';
+  const stats=wordStatsByMonth(ui.wordStatConv||'');
   const months=Object.keys(stats).sort().reverse();
   if(!months.length){
-    showModal('<div class="modal-card stat-modal"><h3>词汇频率统计</h3><div class="stat-empty">暂无文字消息，统计将在有聊天内容后生成</div><div class="modal-actions"><button class="btn primary" data-act="modal-close">关闭</button></div></div>');
+    showModal('<div class="modal-card stat-modal"><h3>词汇频率统计</h3>'+pick+
+      '<div class="stat-empty">该联系人暂无文字消息，统计将在有聊天内容后生成</div>'+
+      '<div class="modal-actions"><button class="btn primary" data-act="modal-close">关闭</button></div></div>');
     return;
   }
   if(months.indexOf(ui.wordStatMonth)<0)ui.wordStatMonth=months[0];
@@ -4440,7 +4462,7 @@ function showWordStatModal(){
     return '<div class="stat-side"><h4>'+title+' <small>'+total+' 词</small></h4>'+(bars||'<div class="stat-empty">本月无文字消息</div>')+'</div>';
   };
   showModal('<div class="modal-card stat-modal stat-word-modal"><h3>词汇频率统计</h3>'+
-    nav+'<div class="stat-hint">按自然月统计双方文字消息中出现频率最高的前 10 个词汇</div>'+
+    pick+nav+'<div class="stat-hint">按自然月统计所选联系人双方文字消息中出现频率最高的前 10 个词汇，表情包与 emoji 不计入</div>'+
     '<div class="stat-sides">'+side('我方',data.meTotal,data.me)+side('对方',data.otherTotal,data.other)+'</div>'+
     '<div class="modal-actions"><button class="btn primary" data-act="modal-close">关闭</button></div></div>');
 }
@@ -5490,7 +5512,7 @@ const ACTIONS={
   'modal-close':()=>closeModal(),
   'stats-calllog':()=>{ui.callLogPage=0;showCallLogModal();},
   'calllog-page':t=>{ui.callLogPage=Math.max(0,Number(t.dataset.val)||0);showCallLogModal();},
-  'stats-wordfreq':()=>{ui.wordStatMonth='';showWordStatModal();},
+  'stats-wordfreq':()=>{ui.wordStatMonth='';ui.wordStatConv='';showWordStatModal();},
   'wordstat-month':t=>{ui.wordStatMonth=t.dataset.val||'';showWordStatModal();},
   'announcement-ack':()=>{gateDone.announcement=true;persistGateDone();announcementShown=true;closeModal();},
   'site-password-submit':t=>submitSitePassword(t&&t.closest?t.closest('.modal-card'):null),
@@ -6201,6 +6223,7 @@ function purgeConversation(id){
   /* v123：删除联系人时同步移除其专属灵感拾取，公共灵感与其他联系人的分类不受影响 */
   state.inspiration=(state.inspiration||[]).filter(c=>c.owner!==id);
   if(ui.inspFilter===id)ui.inspFilter='global';
+  if(ui.wordStatConv===id)ui.wordStatConv='';  /* v208：统计对象被删除时回退到全部联系人 */
   if(state.quizUnread)delete state.quizUnread[id];
   if(state.reactionUnread)delete state.reactionUnread[id];
   Object.keys(state.pendingReactions||{}).forEach(mid=>{
@@ -6305,6 +6328,7 @@ function onChange(e){
   }
   if(t.dataset.role==='card-group-sel'){ui.cardGroup=t.value;renderCardList();return;}
   if(t.dataset.role==='own-group-sel'){ui.ownGroup=t.value;ui.selected.clear();renderCardList();return;}
+  if(t.dataset.role==='wordstat-conv'){ui.wordStatConv=t.value||'';ui.wordStatMonth='';showWordStatModal();return;}
 }
 function onInput(e){
   const t=e.target;

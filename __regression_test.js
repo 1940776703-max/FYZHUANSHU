@@ -125,7 +125,15 @@ globalThis.__harness={
   setOwnGroupSelected:(names)=>{ui.ownGroupSelected=new Set(names||[]);},
   renderOwnCardsHTML:()=>{renderOwnCards();return $('#screen-owncards').innerHTML;},
   resetOwn:()=>{state.cards=[];state.ownGroups={};state.ownDefaultRemoved={};state.groups=[{name:'默认',blocked:false},{name:'表情包',blocked:false},{name:'emoji',blocked:false},{name:'拍一拍文案',blocked:false}];state.conversations=[{id:'ownC',type:'single',name:'专属测试',messages:[],background:null}];ui.screen='owncards';ui.ownConvId='ownC';ui.ownGroup='默认';ui.ownFilter=TEXT_MODULE;ui.filter='默认';ui.query='';ui.selected.clear();ui.groupSelected.clear();ui.ownGroupSelected.clear();},
-  addMsgs:(cid,n)=>{const c=state.conversations.find(x=>x.id===cid);c.messages=Array.from({length:n},(_,i)=>({id:'m'+i,role:'user',text:'消息'+i,ts:i*1000,type:'text'}));return c.messages.length;}
+  addMsgs:(cid,n)=>{const c=state.conversations.find(x=>x.id===cid);c.messages=Array.from({length:n},(_,i)=>({id:'m'+i,role:'user',text:'消息'+i,ts:i*1000,type:'text'}));return c.messages.length;},
+  wordStats:(cid)=>wordStatsByMonth(cid),
+  stripEmoji:(t)=>stripEmoji(t),
+  wordStatModalHTML:()=>{showWordStatModal();return $('#modal-root').innerHTML;},
+  setWordStatConv:(id)=>{ui.wordStatConv=id;},
+  setConversations:(list)=>{state.conversations=list;},
+  onChange:(role,value)=>onChange({target:{dataset:{role:role},value:value,matches:()=>false}}),
+  reactionEmojis:()=>REACTION_EMOJIS.slice(),
+  reactionPickerHTML:(id)=>{openReactionPicker(id);return $('#modal-root').innerHTML;}
 };
 `;
 vm.runInContext(body,context,{filename:'app.js'});
@@ -180,15 +188,15 @@ h.state().config.theme='light';h.state().config.palette='graypink';h.appearance(
 check('浅色配色覆盖顶栏/底栏/外层背景',root.style['--bg']==='#F3E8E8'&&root.style['--surface']==='#F3E8E8'&&root.style['--outer']==='#E4C8CA',JSON.stringify({bg:root.style['--bg'],surface:root.style['--surface'],outer:root.style['--outer']}));
 check('对方气泡恒白、我方气泡跟随配色',root.style['--bubble-theirs']==='#ffffff'&&root.style['--bubble-mine']==='#846464',JSON.stringify({theirs:root.style['--bubble-theirs'],mine:root.style['--bubble-mine']}));
 const cssText=fs.readFileSync('style.css','utf8');
-check('气泡为微信风格 6px 圆角主体 + CSS border 三角尾巴（仅改形状不改配色）',
+check('气泡为微信风格圆角主体 + CSS border 三角尾巴（仅改形状不改配色）',
   !cssText.includes('-webkit-mask-image:url("data:image/svg+xml')&&
-  /\.bubble\{[\s\S]*?padding:8px 12px;border-radius:6px;/.test(cssText)&&
+  /\.bubble\{[\s\S]*?padding:6px 8px;border-radius:4px;font-size:\.92em;/.test(cssText)&&
   !/\.msg-in \.bubble\{border-bottom-right-radius:18px/.test(cssText)&&
   cssText.includes(':root.custom-bubble .bubble:after{display:none}')&&cssText.includes(':root.palette-active .mine .bubble{color:#fff'));
 /* ---- v203：按用户《仿微信气泡完全版》文档，改用纯 CSS border 三角尾巴 ---- */
 check('v203 尾巴为零宽高 CSS border 三角（无 clip-path / 双层伪元素 / rotate）',
-  /\.msg-in \.bubble:after\{[\s\S]*?top:10px;left:-6px;width:0;height:0;[\s\S]*?border-style:solid;border-width:6px 6px 6px 0;[\s\S]*?border-color:transparent var\(--bubble-theirs\) transparent transparent/.test(cssText)&&
-  /\.msg-out \.bubble:after\{[\s\S]*?top:10px;right:-6px;width:0;height:0;[\s\S]*?border-style:solid;border-width:6px 0 6px 6px;[\s\S]*?border-color:transparent transparent transparent var\(--bubble-mine\)/.test(cssText)&&
+  /\.msg-in \.bubble:after\{[\s\S]*?top:12px;left:-4px;width:0;height:0;[\s\S]*?border-style:solid;border-width:4px 4px 4px 0;[\s\S]*?border-color:transparent var\(--bubble-theirs\) transparent transparent/.test(cssText)&&
+  /\.msg-out \.bubble:after\{[\s\S]*?top:12px;right:-4px;width:0;height:0;[\s\S]*?border-style:solid;border-width:4px 0 4px 4px;[\s\S]*?border-color:transparent transparent transparent var\(--bubble-mine\)/.test(cssText)&&
   !/\.msg-(in|out) \.bubble:before/.test(cssText)&&
   !/\.msg-(in|out) \.bubble:after\{[^}]*(clip-path|rotate\(45deg\))/.test(cssText));
 /* ---- v204：对方尾巴沿外侧三方向 drop-shadow 描边 var(--line)，与我方无描边区分 ---- */
@@ -201,10 +209,12 @@ check('v203 尾巴颜色沿用项目变量（对方--bubble-theirs/我方--bubbl
   !/#95EC69/i.test(cssText)&&
   /\.msg-in \.bubble:after\{[\s\S]*?border-color:transparent var\(--bubble-theirs\) transparent transparent/.test(cssText)&&
   /\.msg-out \.bubble:after\{[\s\S]*?border-color:transparent transparent transparent var\(--bubble-mine\)/.test(cssText));
-/* ---- v203 尾巴尖中心对齐 32px 头像中心（top:10px + 半高 6px = 16px）---- */
-check('v203 尾巴 top:10px 尖中心对齐头像中心，多行/矮气泡恒齐平',
-  /\.msg-in \.bubble:after\{[\s\S]*?top:10px;/.test(cssText)&&
-  /\.msg-out \.bubble:after\{[\s\S]*?top:10px;/.test(cssText)&&
+/* ---- v209 尾巴尖中心仍对齐 32px 头像中心（top:12px + 半高 4px = 16px）---- */
+check('v209 尾巴缩小后尖中心仍对齐头像中心，多行/矮气泡恒齐平',
+  /\.msg-in \.bubble:after\{[\s\S]*?top:12px;/.test(cssText)&&
+  /\.msg-out \.bubble:after\{[\s\S]*?top:12px;/.test(cssText)&&
+  /\.msg-in \.bubble:after\{[\s\S]*?border-width:4px 4px 4px 0;/.test(cssText)&&
+  /\.msg-out \.bubble:after\{[\s\S]*?border-width:4px 0 4px 4px;/.test(cssText)&&
   !/top:8px;width:11px;height:12px/.test(cssText)&&
   !/top:50%;margin-top:-6px/.test(cssText));
 check('提示文字用加深实色并进入配色模式',root.style['--muted']==='#6b5151'&&root.classList.contains('palette-active')===true,root.style['--muted']);
@@ -705,6 +715,64 @@ h.act('own-group-add');
 check('v207 用户主动重建专属默认分组才清除删除标记',
   h.ownGroups('ownC').includes('默认')&&!h.state().ownDefaultRemoved.ownC,
   h.ownGroups('ownC').join('|'));
+
+/* ---- v208 词汇频率统计：按联系人筛选、排除表情包与 emoji ---- */
+h.setup();
+check('v208 stripEmoji 剔除 emoji 但保留普通文字',
+  h.stripEmoji('在一起😂🥰啦')==='在一起啦'&&h.stripEmoji('hello world')==='hello world',
+  h.stripEmoji('在一起😂🥰啦'));
+const ts208=new Date(2026,11,1).getTime();
+h.setConversations([
+  {id:'wc1',type:'single',name:'甲',messages:[
+    {id:'a1',role:'user',text:'hello hello world',ts:ts208},
+    {id:'a2',role:'other',text:'world msg',ts:ts208},
+    {id:'a3',role:'user',text:'表情包',image:'data:image/png;base64,AAA',ts:ts208},
+    {id:'a4',role:'other',text:'😂😂🥰',ts:ts208}
+  ]},
+  {id:'wc2',type:'single',name:'乙',messages:[
+    {id:'b1',role:'user',text:'beta beta gamma',ts:ts208}
+  ]}
+]);
+const all208=h.wordStats('')['2026-12'];
+const allMeWords=(all208.me||[]).map(x=>x.word);
+const allOtherWords=(all208.other||[]).map(x=>x.word);
+check('v208 表情包图片消息不计入统计',!allMeWords.includes('表情包'),allMeWords.join('|'));
+check('v208 纯 emoji 消息不计入统计',!allOtherWords.includes('😂')&&all208.otherTotal===2,
+  allOtherWords.join('|')+' total='+all208.otherTotal);
+check('v208 普通文字消息照常计入',(all208.me||[]).some(x=>x.word==='hello'&&x.count===2)&&all208.meTotal===6,
+  allMeWords.join('|')+' total='+all208.meTotal);
+const one208=h.wordStats('wc2')['2026-12'];
+check('v208 按所选联系人筛选，只统计该联系人的消息',
+  !!one208&&(one208.me||[]).some(x=>x.word==='beta'&&x.count===2)&&
+  !(one208.me||[]).some(x=>x.word==='hello')&&one208.meTotal===3,
+  JSON.stringify(one208&&one208.me));
+h.setWordStatConv('wc2');
+const modal208=h.wordStatModalHTML();
+check('v208 统计弹窗含联系人选择器与全部联系人选项',
+  modal208.includes('data-role="wordstat-conv"')&&modal208.includes('全部联系人')&&
+  modal208.includes('>甲</option>')&&modal208.includes('>乙</option>')&&
+  modal208.includes('表情包与 emoji 不计入'),modal208.slice(0,140));
+h.onChange('wordstat-conv','wc1');
+check('v208 切换联系人更新筛选状态并重算月份',
+  h.ui().wordStatConv==='wc1'&&h.ui().wordStatMonth==='2026-12'&&
+  h.wordStats(h.ui().wordStatConv)['2026-12'].meTotal===3,
+  h.ui().wordStatConv+' / '+h.ui().wordStatMonth);
+h.onChange('wordstat-conv','');
+check('v208 可切回全部联系人',h.ui().wordStatConv==='');
+h.setWordStatConv('wc2');
+h.purge('wc2');
+check('v208 删除统计对象联系人后自动回退全部',h.ui().wordStatConv==='');
+
+/* ---- v210 情绪反应面板 emoji 固定为指定 8 个 ---- */
+const expected210=['😆','😭','🥰','😎','😋','❤️','💢','👍'];
+const actual210=h.reactionEmojis();
+check('v210 情绪反应 emoji 为指定 8 个且顺序一致',
+  actual210.length===8&&actual210.every((e,i)=>e===expected210[i]),
+  actual210.join(''));
+const picker210=h.reactionPickerHTML('m1');
+check('v210 情绪反应面板渲染全部 8 个按钮',
+  expected210.every(e=>picker210.includes('data-emoji="'+e+'"'))&&
+  (picker210.match(/data-act="reaction-pick"/g)||[]).length===8);
 
 if(testMode){
   check('?test=1 时写方法可用',typeof p.setScene==='function'&&typeof p.normalizeCheck==='function'&&typeof p.capture==='function');
