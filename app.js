@@ -1477,11 +1477,11 @@ function addCards(list){
   return {added:added,dup:dup};
 }
 function parseCardText(text){
-  let group='默认';const out=[];
+  let group='默认',explicit=false;const out=[];
   String(text||'').split(/\r?\n/).forEach(line=>{
     const m=line.match(/^\s*【(.+?)】\s*$/)||line.match(/^\s*\[(.+?)\]\s*$/);
-    if(m){group=m[1].trim()||'默认';return;}
-    const t=line.trim();if(t)out.push({text:t,group:group});
+    if(m){group=m[1].trim()||'默认';explicit=true;return;}
+    const t=line.trim();if(t)out.push({text:t,group:group,groupExplicit:explicit});
   });
   return out;
 }
@@ -3530,18 +3530,23 @@ function ensureTabbar(){
   const active=document.querySelector('.screen.active');
   const screen=active?active.id.replace(/^screen-/,'') : ui.screen;
   const chat=screen==='chat';
-  /* 个别机型重建后 --tabh 内联/继承值丢失，底栏只剩安全区高度：补一个固定兜底值 */
-  try{
-    const root=document.documentElement;
-    const v=parseFloat(getComputedStyle(root).getPropertyValue('--tabh'));
-    if(!v||v<40)root.style.setProperty('--tabh','60px');
-  }catch(e){}
+  /* v195：底栏内容高度不再依赖 --tabh 变量。真机重建/主题切换后该变量可能被内联样式
+     覆盖成极小值，底栏会塌到只剩安全区，图标与文字被挤出屏幕（表现为"底栏看不到"）。
+     这里直接内联锁死 60px 内容区 + 安全区，双保险。 */
   let bar=$('#tabbar');
   if(!bar||!dev.contains(bar)){dev.insertAdjacentHTML('beforeend',tabbarHTML());bar=$('#tabbar');}
   document.body.classList.toggle('hide-tabs',chat);
-  /* 非聊天页若底栏高度塌陷（按钮不可见），重建节点恢复 */
   if(bar&&!chat){
-    try{if(bar.offsetHeight<40){bar.remove();dev.insertAdjacentHTML('beforeend',tabbarHTML());bar=$('#tabbar');}}catch(e){}
+    try{
+      const h='calc(60px + env(safe-area-inset-bottom))';
+      bar.style.minHeight=h;bar.style.height=h;
+      $$('.tab',bar).forEach(t=>{t.style.height='60px';});
+      if(typeof bar.offsetHeight==='number'&&bar.offsetHeight<60){
+        bar.remove();dev.insertAdjacentHTML('beforeend',tabbarHTML());
+        bar=$('#tabbar');bar.style.minHeight=h;bar.style.height=h;
+        $$('.tab',bar).forEach(t=>{t.style.height='60px';});
+      }
+    }catch(e){}
   }
   const tabName=chat?'conversations':((screen==='inspiration'||screen==='owncards')?'cards':screen);
   $$('.tab').forEach(t=>t.classList.toggle('active',t.dataset.screen===tabName));
@@ -5051,7 +5056,7 @@ function openMoveModal(ids){
 function parseImportJSON(data){
   if(!data||typeof data!=='object')return null;
   if(data.app==='duihua-cards'&&Array.isArray(data.cards)){
-    return data.cards.map(c=>typeof c==='string'?{text:c,group:'默认'}:{text:c.text,group:c.group||'默认',image:c.image||null});
+    return data.cards.map(c=>typeof c==='string'?{text:c,group:'默认',groupExplicit:false}:{text:c.text,group:c.group||'默认',image:c.image||null,groupExplicit:!!c.group});
   }
   const out=[];
   /* 只接受字卡、拍一拍文案与 emoji；状态/签名/自我介绍等一律不导入 */
@@ -5069,14 +5074,14 @@ function parseImportJSON(data){
         const s=String(v==null?'':v).trim();
         if(!s)return;
         const image=/^data:image\//i.test(s)?s:null;
-        out.push(image?{text:'',group:name,image:image}:{text:s,group:name});
+        out.push(image?{text:'',group:name,image:image,groupExplicit:true}:{text:s,group:name,groupExplicit:true});
       });
     });
     return out;
   }
   const push=(arr,group)=>{
     if(!Array.isArray(arr))return;
-    arr.forEach(t=>{const s=String(t==null?'':t).trim();if(s)out.push({text:s,group:group});});
+    arr.forEach(t=>{const s=String(t==null?'':t).trim();if(s)out.push({text:s,group:group,groupExplicit:true});});
   };
   /* 分组版 JSON：customReplies 是所有字卡的平铺列表，真实分组只在 customReplyGroups 里。
      先按组名建立「字卡文字 → 分组」索引，让平铺列表里的每张卡落到文件自带的分组；
@@ -5104,7 +5109,7 @@ function parseImportJSON(data){
   if(Array.isArray(data.customReplies)){
     data.customReplies.forEach(t=>{
       const s=textOf(t);
-      if(s){out.push({text:s,group:groupByText.get(s)||'默认'});collected.add(s);}
+      if(s){out.push({text:s,group:groupByText.get(s)||'默认',groupExplicit:groupByText.has(s)});collected.add(s);}
     });
   }
   /* 只补充平铺列表未收录、且确实属于文件分组的卡；不再把分组内容重复识别成默认分组 */
@@ -5115,25 +5120,39 @@ function parseImportJSON(data){
       if(ignored.has(name))return;
       groupItems(g).forEach(t=>{
         const s=textOf(t);
-        if(s&&!collected.has(s)){out.push({text:s,group:name});collected.add(s);}
+        if(s&&!collected.has(s)){out.push({text:s,group:name,groupExplicit:true});collected.add(s);}
       });
     });
   }
   push(data.customPokes,POKE_GROUP);
   push(data.customEmojis,EMOJI_GROUP);
   if(!out.length&&Array.isArray(data.cards)){
-    data.cards.forEach(c=>out.push(typeof c==='string'?{text:c,group:'默认'}:{text:c.text,group:c.group||'默认',image:c.image||null}));
+    data.cards.forEach(c=>out.push(typeof c==='string'?{text:c,group:'默认',groupExplicit:false}:{text:c.text,group:c.group||'默认',image:c.image||null,groupExplicit:!!c.group}));
   }
-  if(Array.isArray(data))data.forEach(c=>out.push(typeof c==='string'?{text:c,group:'默认'}:{text:c.text,group:c.group||'默认',image:c.image||null}));
+  if(Array.isArray(data))data.forEach(c=>out.push(typeof c==='string'?{text:c,group:'默认',groupExplicit:false}:{text:c.text,group:c.group||'默认',image:c.image||null,groupExplicit:!!c.group}));
   return out.filter(c=>!ignored.has(String(c.group||'').trim()));
 }
-/* v110：在专属字卡库里导入时，忽略文件自带分组，全部落到当前联系人的专属归属
-   v114：图片自动归表情包分类，其余文字归当前选中的分类 */
+/* v110：在专属字卡库里导入时，文件自带分组不再写进公用 state.groups，只落到当前联系人的专属归属。
+   v114：图片自动归表情包分类，其余文字归当前选中的分类。
+   v205：TXT/JSON 的【分组名】改为映射成该联系人的专属子分组并自动建组；
+   无显式分组的卡仍沿用当前选中的子分组，保持旧行为。 */
 function ownScopedCards(list){
   if(!isOwnScreen())return list;
   const c=ownConv();if(!c)return list;
   const g=contactGroupName(c);
-  return list.map(x=>({text:x.text,group:g,image:x.image||null,owner:c.id,cat:x.image?STICKER_GROUP:ui.ownFilter,subgroup:ui.ownGroup==='全部'?OWN_DEFAULT_GROUP:ui.ownGroup}));
+  const current=ui.ownGroup==='全部'?OWN_DEFAULT_GROUP:ui.ownGroup;
+  const groups=ownGroupsOf(c.id);
+  const ensureSubgroup=name=>{
+    const n=String(name||'').trim().slice(0,40);
+    if(!n||n===OWN_DEFAULT_GROUP||n==='全部')return OWN_DEFAULT_GROUP;
+    if(!groups.some(x=>x.name===n))groups.push({name:n,blocked:false});
+    return n;
+  };
+  return list.map(x=>{
+    const fileGroup=String((x&&x.group)||'').trim();
+    const subgroup=x&&x.groupExplicit===true?ensureSubgroup(fileGroup):current;
+    return {text:x.text,group:g,image:x.image||null,owner:c.id,cat:x.image?STICKER_GROUP:ui.ownFilter,subgroup:subgroup};
+  });
 }
 function doImportCardsTXT(file){
   file.text().then(txt=>{

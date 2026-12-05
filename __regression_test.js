@@ -110,6 +110,12 @@ globalThis.__harness={
   resetChatVisible:()=>{ui.chatVisible={};ui.chatLoadingMore=false;},
   renderChat:(keep)=>{const host=$('#screen-chat');if(host)host.innerHTML='';renderChat(keep);return host?host.innerHTML:'';},
   highlightLocate:(id)=>highlightLocatedMessage(id),
+  parseCardText:(t)=>parseCardText(t),
+  parseImportJSON:(d)=>parseImportJSON(d),
+  addCards:(l)=>addCards(l),
+  ownScopedCards:(l)=>ownScopedCards(l),
+  ownGroups:(id)=>ownGroupsOf(id).map(g=>g.name),
+  resetOwn:()=>{state.cards=[];state.ownGroups={};state.groups=[{name:'默认',blocked:false},{name:'表情包',blocked:false},{name:'emoji',blocked:false},{name:'拍一拍文案',blocked:false}];state.conversations=[{id:'ownC',type:'single',name:'专属测试',messages:[],background:null}];ui.screen='owncards';ui.ownConvId='ownC';ui.ownGroup='默认';ui.ownFilter=TEXT_MODULE;ui.filter='默认';ui.query='';ui.selected.clear();},
   addMsgs:(cid,n)=>{const c=state.conversations.find(x=>x.id===cid);c.messages=Array.from({length:n},(_,i)=>({id:'m'+i,role:'user',text:'消息'+i,ts:i*1000,type:'text'}));return c.messages.length;}
 };
 `;
@@ -165,13 +171,33 @@ h.state().config.theme='light';h.state().config.palette='graypink';h.appearance(
 check('浅色配色覆盖顶栏/底栏/外层背景',root.style['--bg']==='#F3E8E8'&&root.style['--surface']==='#F3E8E8'&&root.style['--outer']==='#E4C8CA',JSON.stringify({bg:root.style['--bg'],surface:root.style['--surface'],outer:root.style['--outer']}));
 check('对方气泡恒白、我方气泡跟随配色',root.style['--bubble-theirs']==='#ffffff'&&root.style['--bubble-mine']==='#846464',JSON.stringify({theirs:root.style['--bubble-theirs'],mine:root.style['--bubble-mine']}));
 const cssText=fs.readFileSync('style.css','utf8');
-check('iMessage 气泡尾巴从气泡角延伸（圆角 clip 勾状，无外挂细刺）',
-  cssText.includes('.msg-in .bubble{border-bottom-right-radius:18px;border-bottom-left-radius:5px}')&&
-  cssText.includes('.msg-out .bubble{border-bottom-left-radius:18px;border-bottom-right-radius:5px}')&&
+check('气泡为微信风格 6px 圆角主体 + CSS border 三角尾巴（仅改形状不改配色）',
   !cssText.includes('-webkit-mask-image:url("data:image/svg+xml')&&
-  /\.msg-out \.bubble:after\{[\s\S]*?right:-9px;background-color:var\(--bubble-mine\)[\s\S]*?border-radius:0 0 100% 0;[\s\S]*?clip-path:polygon\(0 0,100% 65%,100% 100%,0 100%\)/.test(cssText)&&
-  /\.msg-in \.bubble:after\{[\s\S]*?left:-9px;background-color:var\(--bubble-theirs\)[\s\S]*?border-radius:0 0 0 100%;[\s\S]*?clip-path:polygon\(100% 0,0 65%,0 100%,100% 100%\)/.test(cssText)&&
+  /\.bubble\{[\s\S]*?padding:8px 12px;border-radius:6px;/.test(cssText)&&
+  !/\.msg-in \.bubble\{border-bottom-right-radius:18px/.test(cssText)&&
   cssText.includes(':root.custom-bubble .bubble:after{display:none}')&&cssText.includes(':root.palette-active .mine .bubble{color:#fff'));
+/* ---- v203：按用户《仿微信气泡完全版》文档，改用纯 CSS border 三角尾巴 ---- */
+check('v203 尾巴为零宽高 CSS border 三角（无 clip-path / 双层伪元素 / rotate）',
+  /\.msg-in \.bubble:after\{[\s\S]*?top:10px;left:-6px;width:0;height:0;[\s\S]*?border-style:solid;border-width:6px 6px 6px 0;[\s\S]*?border-color:transparent var\(--bubble-theirs\) transparent transparent/.test(cssText)&&
+  /\.msg-out \.bubble:after\{[\s\S]*?top:10px;right:-6px;width:0;height:0;[\s\S]*?border-style:solid;border-width:6px 0 6px 6px;[\s\S]*?border-color:transparent transparent transparent var\(--bubble-mine\)/.test(cssText)&&
+  !/\.msg-(in|out) \.bubble:before/.test(cssText)&&
+  !/\.msg-(in|out) \.bubble:after\{[^}]*(clip-path|rotate\(45deg\))/.test(cssText));
+/* ---- v204：对方尾巴沿外侧三方向 drop-shadow 描边 var(--line)，与我方无描边区分 ---- */
+check('v204 对方尾巴 drop-shadow 三方向描边 var(--line)，根部与气泡边框连成一体',
+  /\.msg-in \.bubble:after\{[\s\S]*?filter:drop-shadow\(-1px 0 0 var\(--line\)\) drop-shadow\(0 -1px 0 var\(--line\)\) drop-shadow\(0 1px 0 var\(--line\)\)/.test(cssText));
+check('v204 我方尾巴无描边（气泡边框透明），不新增伪元素',
+  !/\.msg-out \.bubble:after\{[^}]*drop-shadow/.test(cssText)&&
+  !/\.msg-(in|out) \.bubble:before/.test(cssText));
+check('v203 尾巴颜色沿用项目变量（对方--bubble-theirs/我方--bubble-mine，文档硬编码绿白未引入）',
+  !/#95EC69/i.test(cssText)&&
+  /\.msg-in \.bubble:after\{[\s\S]*?border-color:transparent var\(--bubble-theirs\) transparent transparent/.test(cssText)&&
+  /\.msg-out \.bubble:after\{[\s\S]*?border-color:transparent transparent transparent var\(--bubble-mine\)/.test(cssText));
+/* ---- v203 尾巴尖中心对齐 32px 头像中心（top:10px + 半高 6px = 16px）---- */
+check('v203 尾巴 top:10px 尖中心对齐头像中心，多行/矮气泡恒齐平',
+  /\.msg-in \.bubble:after\{[\s\S]*?top:10px;/.test(cssText)&&
+  /\.msg-out \.bubble:after\{[\s\S]*?top:10px;/.test(cssText)&&
+  !/top:8px;width:11px;height:12px/.test(cssText)&&
+  !/top:50%;margin-top:-6px/.test(cssText));
 check('提示文字用加深实色并进入配色模式',root.style['--muted']==='#6b5151'&&root.classList.contains('palette-active')===true,root.style['--muted']);
 h.state().config.theme='dark';h.appearance();
 check('暗黑模式不写入任何配色变量',root.dataset.theme==='dark'&&!root.style['--bg']&&!root.style['--bubble-mine']&&!root.style['--accent']&&!root.classList.contains('palette-active'));
@@ -529,6 +555,66 @@ h.state().conversations[0].messages=[{id:'x1',role:'user',text:'hi',ts:1}];
 h.setChatVisible('pageC',100);
 const fewHTML=h.renderChat(false);
 check('消息不足一页时不渲染加载入口',!fewHTML.includes('chat-load-earlier'));
+
+/* ---- v195 底栏高度锁定：真机变量丢失时图标文字不再被挤出屏幕 ---- */
+const cssSrc=fs.readFileSync('style.css','utf8');
+const appSrc=fs.readFileSync('app.js','utf8');
+const tabbarBlock=cssSrc.match(/\.tabbar\{[\s\S]*?\}/);
+check('v195 底栏高度写死 60px+安全区，不再依赖 --tabh 变量',
+  !!tabbarBlock&&tabbarBlock[0].includes('height:calc(60px + env(safe-area-inset-bottom))')&&
+  !tabbarBlock[0].includes('var(--tabh)'));
+check('v195 每个 tab 固定 60px 内容高度，图标与文字完整显示',
+  /\.tab\{\s*height:60px;/.test(cssSrc));
+check('v195 ensureTabbar 运行时内联锁定底栏与 tab 高度',
+  appSrc.includes('bar.style.minHeight=h;bar.style.height=h')&&
+  appSrc.includes("t.style.height='60px'"));
+check('v195 页面内容避让同步写死 60px',
+  /\.screen\{[^}]*padding-bottom:calc\(60px \+ env\(safe-area-inset-bottom\)\)/.test(cssSrc));
+
+/* ---- v205 字卡导入：TXT / JSON 分组识别与对应 ---- */
+h.resetOwn();
+const txtSample='【绿茶型字卡】\n宝宝怎么现在才找我呀\n噢噢你先忙吧不用管我\n【st字卡】\n这里也属于我吗\n';
+const txtParsed=h.parseCardText(txtSample);
+check('v205 TXT【分组名】自动建立分组，一行一条',
+  txtParsed.length===3&&txtParsed[0].group==='绿茶型字卡'&&txtParsed[2].group==='st字卡'&&
+  txtParsed[0].text==='宝宝怎么现在才找我呀',JSON.stringify(txtParsed));
+h.state().cards=[];h.state().groups=[{name:'默认',blocked:false}];
+h.ui().screen='cards';h.ui().ownConvId=null;
+const txtPublic=h.addCards(txtParsed);
+const publicGroupNames=h.state().groups.map(g=>g.name);
+check('v205 字卡库 TXT 自动建组且卡片落到对应分组',
+  txtPublic.added===3&&publicGroupNames.includes('绿茶型字卡')&&publicGroupNames.includes('st字卡')&&
+  h.state().cards.filter(c=>c.group==='绿茶型字卡').length===2,publicGroupNames.join('|'));
+const jsonSample={
+  customReplies:['甲','乙','丙','丁','戊'],
+  customReplyGroups:[{name:'甜日常',items:['甲','乙']},{name:'吃醋查岗',items:['丙']},{name:'状态',items:['丁']}],
+  customPokes:['拍一下'],customEmojis:['🥲']
+};
+const jsonParsed=h.parseImportJSON(jsonSample);
+const jsonMap={};(jsonParsed||[]).forEach(x=>jsonMap[x.text]=x.group);
+check('v205 JSON 按代码读取 customReplyGroups 做分组对应，忽略组落默认',
+  jsonParsed.length===7&&jsonMap['甲']==='甜日常'&&jsonMap['乙']==='甜日常'&&
+  jsonMap['丙']==='吃醋查岗'&&jsonMap['丁']==='默认'&&jsonMap['戊']==='默认'&&
+  jsonMap['拍一下']==='拍一拍文案'&&jsonMap['🥲']==='emoji',JSON.stringify(jsonMap));
+h.resetOwn();
+const scopedTxt=h.ownScopedCards(txtParsed);
+check('v205 专属 TXT 分组名映射为联系人子分组并自动建组',
+  scopedTxt.length===3&&scopedTxt[0].group==='专属·专属测试'&&
+  scopedTxt[0].subgroup==='绿茶型字卡'&&scopedTxt[2].subgroup==='st字卡'&&
+  h.ownGroups('ownC').includes('绿茶型字卡')&&h.ownGroups('ownC').includes('st字卡'),
+  JSON.stringify(h.ownGroups('ownC')));
+h.resetOwn();
+const scopedJson=h.ownScopedCards(jsonParsed);
+const scopedJsonMap={};scopedJson.forEach(x=>scopedJsonMap[x.text]=x.subgroup);
+check('v205 专属 JSON 分组名同样映射为联系人子分组',
+  scopedJsonMap['甲']==='甜日常'&&scopedJsonMap['丙']==='吃醋查岗'&&
+  h.ownGroups('ownC').includes('甜日常')&&h.ownGroups('ownC').includes('吃醋查岗'),
+  JSON.stringify(h.ownGroups('ownC')));
+h.resetOwn();h.ui().ownGroup='自定义';
+const plainScoped=h.ownScopedCards([{text:'无分组卡',group:'默认'}]);
+check('v205 无显式分组时仍沿用当前选中的专属子分组',
+  plainScoped.length===1&&plainScoped[0].subgroup==='自定义'&&h.ownGroups('ownC').length===1,
+  plainScoped[0].subgroup);
 
 if(testMode){
   check('?test=1 时写方法可用',typeof p.setScene==='function'&&typeof p.normalizeCheck==='function'&&typeof p.capture==='function');

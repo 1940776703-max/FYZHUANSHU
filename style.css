@@ -105,21 +105,23 @@ svg{display:block;flex:none}
   overflow:hidden;isolation:isolate;box-shadow:0 0 90px rgba(0,0,0,.09);
 }
 #app{height:100%}
-.screen{display:none;height:100%;min-height:0;flex-direction:column;padding-bottom:calc(var(--tabh) + env(safe-area-inset-bottom))}
+.screen{display:none;height:100%;min-height:0;flex-direction:column;padding-bottom:calc(60px + env(safe-area-inset-bottom))}
 .screen.active{display:flex}
 .scroll-area{flex:1;min-height:0;overflow-y:auto;padding:0 18px 40px;-webkit-overflow-scrolling:touch}
 
 /* ---------- bottom tabs ---------- */
 .tabbar{
   position:absolute;left:0;right:0;bottom:0;z-index:40;
-  height:calc(var(--tabh) + env(safe-area-inset-bottom));
-  /* v107：真机重建后个别机型 --tabh 丢失导致底栏只剩安全区高度，锁一个最小高度兜底 */
-  min-height:calc(var(--tabh) + env(safe-area-inset-bottom));
+  /* v195：底栏内容高度写死 60px，不再依赖 --tabh 变量。
+     真机上即便变量被主题重建/内联样式覆盖，底栏也不会塌成只剩安全区高度、把图标文字挤出屏幕。 */
+  height:calc(60px + env(safe-area-inset-bottom));
+  min-height:calc(60px + env(safe-area-inset-bottom));
   padding-bottom:env(safe-area-inset-bottom);
   display:grid;grid-auto-flow:column;grid-auto-columns:1fr;
   background:var(--surface);border-top:1px solid var(--line);
 }
 .tab{
+  height:60px;
   display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
   color:var(--muted);font-size:9px;letter-spacing:.1em;transition:color .18s;
 }
@@ -387,30 +389,35 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
 .bubble{
   font-family:var(--font-bubble);
   position:relative;
-  padding:8px 12px;border-radius:18px;font-size:1em;line-height:1.4;
+  padding:8px 12px;border-radius:6px;font-size:1em;line-height:1.4;
   word-break:break-word;white-space:pre-wrap;
   background:var(--bubble-theirs);color:var(--text);border:1px solid var(--line);
   box-shadow:0 1px 2px rgba(0,0,0,.03);
 }
 .mine .bubble{background:var(--bubble-mine);border-color:transparent}
-/* v193：重做 iMessage 尾巴。v191/v192 用外挂式 SVG 蒙版，尾巴是脱离气泡的一根细刺/被截断的粗块，
-   完全不像 iOS 原生。原生尾巴本质是「气泡角本身延伸出去」：所以把尾巴侧下角圆角收小到 5px，
-   再用一个圆角伪元素贴在气泡角上、以圆角 clip-path 裁出上沿凹弧+末端圆钝的勾状，
-   尾巴根部与气泡自然连成一体。左右镜像，颜色取气泡变量跟随配色/暗黑；自定义气泡时隐藏。 */
-.msg-in .bubble{border-bottom-right-radius:18px;border-bottom-left-radius:5px}
-.msg-out .bubble{border-bottom-left-radius:18px;border-bottom-right-radius:5px}
-.bubble:after{content:"";position:absolute;bottom:0;width:16px;height:16px;pointer-events:none}
-/* 我方气泡（右侧）：尾巴在右下，圆角底 + 上沿凹弧裁切 */
-.msg-out .bubble:after{
-  right:-9px;background-color:var(--bubble-mine);
-  border-radius:0 0 100% 0;
-  clip-path:polygon(0 0,100% 65%,100% 100%,0 100%);
-}
-/* 对方气泡（左侧）：尾巴在左下，水平镜像 */
+/* v203：按用户提供的《仿微信气泡完全版》文档替换气泡形状——微信原生做法。
+   主体 6px 小圆角；尾巴用纯 CSS border 三角（零宽高、靠 border 上色）。
+   彻底抛弃 v191~v202 的 clip-path / 双层伪元素 / z-index:-1 / drop-shadow 方案：
+   那些正是蝴蝶结、竖线框、描边裸露、被 .msg animation 层叠上下文困住的根因。
+   border 三角天然是干净实心小尖角，不依赖层叠上下文，无描边层可露。
+   只替换形状——颜色全部沿用项目 var(--bubble-theirs)/var(--bubble-mine)，一行未改；
+   top:10px 使三角尖中心 y=10+6=16=32px 头像中心，多行/单行/矮表情恒与头像对齐；
+   v204：对方气泡主体有 1px var(--line) 边框，其尾巴原先只有气泡填充色、白底上隐形且无描边；
+   用 drop-shadow 沿三角左/上/下三个方向投 1px var(--line) 描边（贴气泡的右侧不投影），
+   描边只沿尖角外侧、根部与气泡边框连成一体，不新增伪元素、无竖线框/空心框；
+   我方气泡边框透明，尾巴不加描边。自定义气泡样式时隐藏。 */
 .msg-in .bubble:after{
-  left:-9px;background-color:var(--bubble-theirs);
-  border-radius:0 0 0 100%;
-  clip-path:polygon(100% 0,0 65%,0 100%,100% 100%);
+  content:"";position:absolute;top:10px;left:-6px;width:0;height:0;
+  border-style:solid;border-width:6px 6px 6px 0;
+  border-color:transparent var(--bubble-theirs) transparent transparent;
+  filter:drop-shadow(-1px 0 0 var(--line)) drop-shadow(0 -1px 0 var(--line)) drop-shadow(0 1px 0 var(--line));
+  pointer-events:none;
+}
+.msg-out .bubble:after{
+  content:"";position:absolute;top:10px;right:-6px;width:0;height:0;
+  border-style:solid;border-width:6px 0 6px 6px;
+  border-color:transparent transparent transparent var(--bubble-mine);
+  pointer-events:none;
 }
 :root.custom-bubble .bubble:after{display:none}
 .meta{display:flex;align-items:center;gap:8px;margin:4px 4px 0;font-size:var(--meta-fs);color:var(--muted);height:14px;letter-spacing:.04em}
@@ -706,7 +713,7 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
 .insp-icon{width:24px;height:24px;flex:none;display:grid;place-items:center;color:var(--muted)}
 
 /* ---------- calendar ---------- */
-.cal-scroll{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;padding-bottom:calc(var(--tabh) + env(safe-area-inset-bottom) + 16px)}
+.cal-scroll{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;padding-bottom:calc(76px + env(safe-area-inset-bottom))}
 .cal-board{padding:14px 16px 8px}
 .cal-week-row{display:grid;grid-template-columns:repeat(7,1fr);margin-bottom:6px}
 .cal-week{text-align:center;font-size:10px;color:var(--muted);letter-spacing:.1em}
@@ -759,7 +766,7 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
 .diary-limit{padding:20px 4px;text-align:center;font-size:12px;color:var(--muted);line-height:1.6}
 
 .bulkbar{
-  position:absolute;left:12px;right:12px;bottom:calc(var(--tabh) + 12px + env(safe-area-inset-bottom));
+  position:absolute;left:12px;right:12px;bottom:calc(72px + env(safe-area-inset-bottom));
   display:flex;gap:6px;padding:8px;border-radius:18px;
   background:var(--surface);border:1px solid var(--line);box-shadow:var(--shadow);z-index:5;
 }
@@ -986,7 +993,7 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
 .menu-item svg{color:var(--muted)}
 .menu-item.danger{color:#b45c5c}
 .menu-item.cancel{justify-content:center;color:var(--muted);border-top:1px solid var(--line);border-radius:0;margin-top:6px;padding-top:16px}
-#toast-root{position:absolute;left:0;right:0;bottom:calc(var(--tabh) + 36px + env(safe-area-inset-bottom));z-index:150;display:flex;justify-content:center;pointer-events:none}
+#toast-root{position:absolute;left:0;right:0;bottom:calc(96px + env(safe-area-inset-bottom));z-index:150;display:flex;justify-content:center;pointer-events:none}
 .toast{
   background:var(--text);color:var(--bg);padding:10px 18px;border-radius:20px;
   font-size:12px;letter-spacing:.06em;box-shadow:var(--shadow);
