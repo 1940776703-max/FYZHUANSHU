@@ -72,7 +72,7 @@ globalThis.__harness={
   quizDelete:(id)=>{deleteQuizFromLibrary(id);const f=ui.pendingConfirm;ui.pendingConfirm=null;if(f)f();},
   lettersReset:()=>{
     state.letters=[];state.letterUnread=0;state.letterDrafts={};state.letterProactive={};
-    ui.letterView='list';ui.letterActiveId=null;ui.letterComposeOpen=false;ui.letterReplyTo=null;ui.letterDraft=null;ui.letterQuoteExpanded=false;ui.letterTimers={};
+    ui.letterView='list';ui.letterActiveId=null;ui.letterComposeOpen=false;ui.letterReplyTo=null;ui.letterDraft=null;ui.letterQuoteExpanded=false;ui.letterTimers={};ui.letterContactId=null;ui.letterFoldOpen=new Set();
     state.config.notifySoundEnabled=false;state.config.notify=false;
   },
   letterHTML:()=>{renderLetters();return screenLetters.innerHTML;},
@@ -80,8 +80,11 @@ globalThis.__harness={
   sentListHTML:()=>letterSentListHTML(),
   composeHTML:()=>letterComposeInnerHTML(),
   inboxHTML:()=>letterInboxListHTML(),
+  contactThreadsHTML:(cid)=>letterContactThreadsHTML(cid),
+  threadHTML:(id)=>{const t=letterThreadById(id);return t?letterThreadDetailHTML(t):'';},
+  textHTML:(key,text)=>letterTextHTML(text,key),
   backView:()=>screenLetters.dataset.backView,
-  incomingHTML:(id)=>{const l=(state.letters||[]).find(x=>x.id===id);return l?letterIncomingThreadHTML(l):'';},
+  incomingHTML:(id)=>{const t=letterThreadById(id);return t?letterThreadDetailHTML(t):'';},
   sendProactive:(cid)=>sendProactiveLetter(cid),
   proactive:(cid)=>state.letterProactive&&state.letterProactive[cid],
   startCycle:(cid,at)=>startNextProactiveCycle(cid,at),
@@ -133,6 +136,17 @@ globalThis.__harness={
   stripEmoji:(t)=>stripEmoji(t),
   wordStatModalHTML:()=>{showWordStatModal();return $('#modal-root').innerHTML;},
   setWordStatConv:(id)=>{ui.wordStatConv=id;},
+  persistGuard:()=>{
+    const seed={v:3,savedAt:Date.now(),config:{theme:'light'},conversations:[{id:'savedC',type:'single',name:'SAVED_MARKER',messages:[{id:'sm',role:'user',text:'SAVED_MSG',ts:1}]}],cards:[],groups:[{name:'默认',blocked:false}]};
+    const raw=JSON.stringify(seed);
+    localStorage.setItem('duihua.v1',raw);
+    state.conversations=[{id:'memC',type:'single',name:'MEMORY_MARKER',messages:[]}];
+    stateLoaded=false;flushSave();
+    const guarded=localStorage.getItem('duihua.v1')||'';
+    stateLoaded=true;flushSave();
+    const after=localStorage.getItem('duihua.v1')||'';
+    return {guarded:guarded,after:after};
+  },
   calendarHTML:()=>{
     state.conversations=[{id:'c1',type:'single',name:'甲',messages:[],inspOwn:false,background:null}];
     state.diary={'2026-12-06':{entries:[{id:'d1',who:'self',emoji:'😆',status:'开心',text:'日历贴纸测试',ts:Date.now(),convId:'c1'}]}};
@@ -189,6 +203,20 @@ vm.runInContext(body,context,{filename:'app.js'});
 const h=context.__harness;
 let pass=0,fail=0;
 function check(name,ok,extra){console.log((ok?'PASS  ':'FAIL  ')+name+(extra?'  '+extra:''));ok?pass++:fail++;}
+let threadSeq=0;
+function mkUserThread(o){
+  const ts=o.ts||Date.now()-10000,turn={id:o.turnId||'ut'+(++threadSeq),from:'user',kind:'letter',
+    blocks:o.blocks||[{t:'text',v:o.text||''}],text:o.text||'',ts:ts,
+    replyAt:o.replyAt||(o.waiting?Date.now()+60000:0)};
+  return {id:o.id||'t'+(++threadSeq),toConvId:o.toConvId||'c1',origin:'user',createdAt:ts,updatedAt:ts,
+    archived:!!o.archived,pendingReplyAt:o.waiting?turn.replyAt:0,turns:[turn]};
+}
+function mkSystemThread(o){
+  const ts=o.ts||Date.now()-6000,turn={id:o.turnId||'st'+(++threadSeq),from:'system',kind:o.kind||'proactive',
+    text:o.text||'',count:o.count||0,ts:ts,read:!!o.read};
+  return {id:o.id||turn.id,toConvId:o.toConvId||'c1',origin:'system',createdAt:ts,updatedAt:ts,
+    archived:!!o.archived,pendingReplyAt:0,turns:[turn]};
+}
 
 h.setup();
 h.state().inspiration=[{id:'x1',text:'DIARY_MARKER',owner:null}];
@@ -424,34 +452,36 @@ const demoTexts=h.letterTexts('c1');
 check('系统来信抽取 10–20 条字卡（与回信共用函数）',
   demoTexts.length>=10&&demoTexts.length<=20);
 const incoming=h.sendProactive('c1');
-check('系统按周期生成一封纯文字来信',
-  !!incoming&&incoming.role==='system'&&incoming.kind==='proactive'&&
-  incoming.toConvId==='c1'&&incoming.count>=10&&incoming.count<=20&&!incoming.read&&!incoming.toId);
-check('未查看的来信右上角标注未查看',h.inboxHTML().includes('未查看'));
+check('系统按周期生成一封纯文字来信线程',
+  !!incoming&&incoming.origin==='system'&&incoming.turns[0].kind==='proactive'&&
+  incoming.toConvId==='c1'&&incoming.turns[0].count>=10&&incoming.turns[0].count<=20&&
+  !incoming.turns[0].read&&!incoming.pendingReplyAt);
+check('收信首页按联系人分类并提示未读',h.inboxHTML().includes('letter-contact-item')&&h.inboxHTML().includes('条未读回信'));
 const pBefore=h.proactive('c1');
 check('未查看期间不叠加新来信',!!pBefore&&pBefore.pending===true&&pBefore.nextAt===0);
 h.markLetterRead(incoming.id);
 const pAfter=h.proactive('c1');
 check('查看后标记已查看并隔 3 天开启新寄信周期',
-  incoming.read===true&&h.incomingHTML(incoming.id).includes('已查看')&&
+  incoming.turns[0].read===true&&h.incomingHTML(incoming.id).includes('已查看')&&
   Math.abs(pAfter.cycleStartAt-(Date.now()+3*24*60*60*1000))<5000&&
   pAfter.nextAt>=pAfter.cycleStartAt&&pAfter.nextAt<=pAfter.cycleStartAt+3*24*60*60*1000+1);
 h.act('letter-incoming-reply',{dataset:{id:incoming.id}});
-check('对来信回信会切到左栏并锁定来源来信',
+check('对来信回信会切到左栏并锁定来源来信线程',
   h.ui().letterReplyTo===incoming.id&&h.ui().letterComposeOpen===true&&h.composeHTML().includes('回信 ·'));
 h.setLetterUI({letterDraft:[{t:'text',v:'我的回信'}]});
 h.act('letter-save');
-const myReply=h.state().letters.find(l=>l.role==='user'&&l.replyTo===incoming.id);
-check('回信记录来源来信与往来线程',
-  !!myReply&&myReply.threadId===incoming.id&&myReply.blocks[0].v==='我的回信');
+const myReply=incoming.turns.find(x=>x.from==='user');
+check('回信只追加为原线程一轮，不生成顶层记录',
+  !!myReply&&myReply.blocks[0].v==='我的回信'&&h.state().letters.length===1&&
+  incoming.pendingReplyAt>0&&!h.sentListHTML().includes('data-id="'+incoming.id+'"'));
 h.act('letter-incoming-archive');
 check('已存档来信终止整条往来线程',
-  incoming.archived===true&&incoming.read===true&&myReply.archived===true&&myReply.replyAt===0&&h.ui().letterView==='inboxlist');
+  incoming.archived===true&&incoming.turns[0].read===true&&incoming.pendingReplyAt===0&&h.ui().letterView==='inboxlist');
 h.proactive('c1').cycleStartAt=123456;
 h.normalize();
 check('normalize 保留系统寄信周期与来信查看状态',
   h.proactive('c1').cycleStartAt===123456&&
-  h.state().letters.some(l=>l.kind==='proactive'&&l.read===true&&l.archived===true));
+  h.state().letters.some(t=>t.origin==='system'&&t.archived&&t.turns.some(x=>x.kind==='proactive'&&x.read)));
 
 const splashHTML=fs.readFileSync('index.html','utf8'),splashCSS=fs.readFileSync('style.css','utf8');
 check('启动页 F·Y 下方新增居中小字 tagline',
@@ -501,10 +531,11 @@ h.lettersReset();
 h.state().conversations=[{id:'c1',type:'single',name:'甲',messages:[],inspOwn:false,background:null}];
 const pro1=h.sendProactive('c1');
 const cycleBefore=h.proactive('c1').cycleStartAt;
-h.state().letters.push({id:'r1',role:'system',kind:'reply',threadId:pro1.id,toId:pro1.id,toConvId:'c1',text:'回信',count:10,ts:Date.now(),read:false,archived:false});
+pro1.turns.push({id:'r1',from:'system',kind:'reply',text:'回信',count:10,ts:Date.now(),read:false});
 h.markLetterRead('r1');
 check('读取普通系统回信不会重置主动寄信周期',
-  h.proactive('c1').cycleStartAt===cycleBefore&&h.state().letters.find(x=>x.id==='r1').read===true);
+  h.proactive('c1').cycleStartAt===cycleBefore&&
+  h.state().letters.find(t=>t.id===pro1.id).turns.find(x=>x.id==='r1').read===true);
 /* 未查看的主动来信直接存档：周期仍刷新，不再卡死 */
 h.lettersReset();
 const pro2=h.sendProactive('c1');
@@ -512,7 +543,7 @@ h.setLetterUI({letterActiveId:pro2.id,letterView:'incoming'});
 h.act('letter-incoming-archive');
 const cycleAfter=h.proactive('c1');
 check('未查看主动来信存档后主动周期照常刷新',
-  pro2.archived===true&&pro2.read===true&&cycleAfter.pending===false&&
+  pro2.archived===true&&pro2.turns[0].read===true&&cycleAfter.pending===false&&
   cycleAfter.cycleStartAt>Date.now()+2*24*60*60*1000&&cycleAfter.nextAt>cycleAfter.cycleStartAt);
 /* 每位联系人各自独立寄信判定 */
 h.lettersReset();
@@ -524,7 +555,7 @@ h.reconcileLetters();
 const pa=h.sendProactive('c1');
 check('不同联系人各自独立计算寄信周期，互不阻塞',
   !!pa&&!!h.proactive('c1')&&!!h.proactive('c2')&&h.proactive('c1')!==h.proactive('c2')&&
-  h.state().letters.filter(l=>l.kind==='proactive').length===1);
+  h.state().letters.filter(t=>t.turns.some(x=>x.kind==='proactive')).length===1);
 
 /* v189 低：删除联系人清除其全部数据 */
 h.state().conversations=[
@@ -532,7 +563,7 @@ h.state().conversations=[
   {id:'c2',type:'single',name:'乙',messages:[],inspOwn:false,background:null}
 ];
 h.lettersReset();
-h.state().letters=[{id:'L1',role:'system',kind:'proactive',toConvId:'c1',text:'x',ts:1,read:false,archived:false},{id:'L2',role:'system',kind:'proactive',toConvId:'c2',text:'y',ts:2,read:false,archived:false}];
+h.state().letters=[mkSystemThread({id:'L1',toConvId:'c1',text:'x',ts:1}),mkSystemThread({id:'L2',toConvId:'c2',text:'y',ts:2})];
 h.state().letterProactive={c1:{cycleStartAt:1,nextAt:0,pending:true},c2:{cycleStartAt:2,nextAt:0,pending:true}};
 h.state().letterDrafts={c1:{blocks:[{t:'text',v:'草稿'}],ts:1},c2:{blocks:[{t:'text',v:'草稿'}],ts:2}};
 h.state().diary={[h.todayKey()]:{quota:5,slots:[],entries:[{id:'e1',who:'other',convId:'c1',ts:1},{id:'e2',who:'other',convId:'c2',ts:2}]}};
@@ -542,9 +573,9 @@ check('删除联系人后其信件/周期/草稿/日记全部清除，其他联�
   !h.state().letterProactive.c1&&!h.state().letterDrafts.c1&&!!h.state().letterProactive.c2&&
   h.state().diary[h.todayKey()].entries.length===1&&h.state().diary[h.todayKey()].entries[0].convId==='c2');
 /* 规则：normalize 也清除已删联系人的残留数据 */
-h.state().letters.push({id:'L3',role:'system',kind:'proactive',toConvId:'ghost',text:'z',ts:3,read:false,archived:false});
+h.state().letters.push(mkSystemThread({id:'L3',toConvId:'ghost',text:'z',ts:3}));
 h.normalize();
-check('normalize 清除失效联系人信件并同步未读数',h.state().letters.every(l=>['c2'].includes(l.toConvId)));
+check('normalize 清除失效联系人信件并同步未读数',h.state().letters.every(t=>['c2'].includes(t.toConvId)));
 
 /* v189 低：自定义气泡关键帧/字体加前缀作用域 */
 const scoped=h.compileBubble('@keyframes rise{0%{opacity:0}100%{opacity:1}}@font-face{font-family:MyFont;src:local(x)}.b{animation:rise 1s;font-family:MyFont}','.chat-canvas');
@@ -815,50 +846,99 @@ h.setWordStatConv('wc2');
 h.purge('wc2');
 check('v208 删除统计对象联系人后自动回退全部',h.ui().wordStatConv==='');
 
-/* ---- v211 书信首页上下双板块，写信/收信各自进入对应往来列表 ---- */
+/* ---- v216 信件线程模型：写信只存整封、收信按联系人分类、详情完整往来、百字折叠 ---- */
 h.lettersReset();
-h.state().conversations=[{id:'c1',type:'single',name:'甲',messages:[],inspOwn:false,background:null}];
-h.state().letters=[
-  {id:'u1',role:'user',toConvId:'c1',blocks:[{t:'text',v:'我的信'}],ts:Date.now()-10000,archived:false},
-  {id:'s1',role:'system',kind:'reply',toConvId:'c1',toId:'u1',text:'对方回信',count:10,ts:Date.now()-8000,read:false,archived:false},
-  {id:'s2',role:'system',kind:'proactive',toConvId:'c1',text:'系统来信',count:12,ts:Date.now()-6000,read:false,archived:false}
+h.state().conversations=[
+  {id:'c1',type:'single',name:'甲',messages:[],inspOwn:false,background:null},
+  {id:'c2',type:'single',name:'乙',messages:[],inspOwn:false,background:null}
 ];
+const now216=Date.now();
+const u216=mkUserThread({id:'u1',toConvId:'c1',text:'我的信',ts:now216-10000,waiting:true});
+u216.turns.push({id:'s1',from:'system',kind:'reply',text:'对方回信',count:10,ts:now216-8000,read:false});
+h.state().letters=[u216,mkSystemThread({id:'s2',toConvId:'c1',text:'系统来信',count:12,ts:now216-6000})];
+h.state().letterUnread=2;
 h.setLetterUI({letterView:'home',letterActiveId:null,letterComposeOpen:false});
-const home211=h.homeHTML();
-check('v211 首页两个板块含各自说明与数量角标',
-  (home211.match(/class="letter-tile"/g)||[]).length===2&&
-  home211.includes('封往来')&&home211.includes('封来信')&&home211.includes('letter-tile-badge')&&
-  home211.includes('12–24')&&home211.includes('3 天周期'));
+const home216=h.homeHTML();
+check('v216 首页两个板块按线程计数',
+  (home216.match(/class="letter-tile"/g)||[]).length===2&&
+  home216.includes('1 封往来')&&home216.includes('1 封来信')&&home216.includes('letter-tile-badge')&&
+  home216.includes('12–24')&&home216.includes('3 天周期'));
 h.act('letter-sent-list');
-const sent211=h.sentListHTML(),sentView211=h.letterHTML();
-check('v211 写信板块只列用户寄出的信，不混入系统来信',
-  h.ui().letterView==='sentlist'&&sent211.includes('data-id="u1"')&&
-  !sent211.includes('data-id="s1"')&&!sent211.includes('data-id="s2"')&&
-  sentView211.includes('letter-body'));
+const sent216=h.sentListHTML(),sentView216=h.letterHTML();
+check('v216 写信列表只有整封信，回信不单独出现且草稿不混入',
+  h.ui().letterView==='sentlist'&&sent216.includes('data-id="u1"')&&
+  !sent216.includes('data-id="s1"')&&!sent216.includes('data-id="s2"')&&
+  !sent216.includes('letter-draftbox')&&sentView216.includes('letter-body'));
 h.act('letter-inbox-list');
-const inbox211=h.inboxHTML();
-check('v211 收信板块只列系统寄出的信，不混入用户寄出的信',
-  h.ui().letterView==='inboxlist'&&inbox211.includes('data-id="s1"')&&inbox211.includes('data-id="s2"')&&
-  !inbox211.includes('data-id="u1"'));
+const inbox216=h.inboxHTML();
+check('v216 收信首页按联系人一个分类入口',
+  h.ui().letterView==='inboxlist'&&inbox216.includes('data-act="letter-contact-open" data-id="c1"')&&
+  !inbox216.includes('data-id="s2"')&&!inbox216.includes('data-id="u1"'));
+h.act('letter-contact-open',{dataset:{id:'c1'}});
+const contact216=h.contactThreadsHTML('c1');
+check('v216 联系人分类内列出该联系人的来信线程',
+  h.ui().letterView==='contactthreads'&&contact216.includes('data-id="s2"')&&
+  !contact216.includes('data-id="u1"'));
 h.act('letter-open',{dataset:{id:'s2'}});
-check('v211 系统来信进入往来详情且记录来源为收信列表',
-  h.ui().letterView==='incoming'&&h.ui().letterListFrom==='inboxlist'&&
-  h.letterHTML().includes('letter-subbar'));
+check('v216 来信详情来源为联系人分类并完整遍历 turns',
+  h.ui().letterView==='incoming'&&h.ui().letterListFrom==='contactthreads'&&
+  h.threadHTML('s2').includes('系统来信')&&h.letterHTML().includes('letter-subbar'));
 h.act('letter-back');
-check('v211 来信详情返回收信列表',h.ui().letterView==='inboxlist');
+check('v216 来信详情返回联系人线程列表',h.ui().letterView==='contactthreads');
 h.act('letter-back');
-check('v211 列表再返回双板块首页',h.ui().letterView==='home');
+check('v216 联系人线程列表返回收信分类页',h.ui().letterView==='inboxlist');
+h.act('letter-back');
+check('v216 收信分类页返回双板块首页',h.ui().letterView==='home');
+h.act('letter-sent-list');
 h.act('letter-open',{dataset:{id:'u1'}});
-check('v211 用户寄出的信进入往来详情且来源为写信列表',
-  h.ui().letterView==='thread'&&h.ui().letterListFrom==='sentlist');
+const detail216=h.threadHTML('u1');
+check('v216 寄出详情同页显示原信、后续回信与完整进度',
+  h.ui().letterView==='thread'&&detail216.includes('我的信')&&detail216.includes('对方回信')&&
+  detail216.includes('letter-thread-sep')&&detail216.includes('共 2 次往来'));
 h.act('letter-back');
-check('v211 寄出详情返回写信列表',h.ui().letterView==='sentlist');
+check('v216 寄出详情返回写信列表',h.ui().letterView==='sentlist');
 h.act('letter-back');
 h.act('letter-compose');
-check('v211 铅笔入口仍可直接写信并锁定来源',
+check('v216 铅笔入口直接写信并锁定来源',
   h.ui().letterComposeOpen===true&&h.ui().letterListFrom==='sentlist'&&
   h.letterHTML().includes('data-role="letter-text"'));
 h.act('letter-cancel');
+h.state().letterDrafts={c1:{blocks:[{t:'text',v:'草稿内容'}],ts:Date.now()}};
+h.act('letter-compose');
+check('v216 草稿从写信入口恢复且不进写信列表',
+  h.composeHTML().includes('草稿内容')&&!h.sentListHTML().includes('letter-draftbox'));
+h.act('letter-cancel');h.act('letter-draft-discard');
+
+const long216='字'.repeat(120),fold216=h.textHTML('fold216',long216);
+check('v216 超过100字自动折叠并显示展开按钮',
+  fold216.includes('letter-fold-toggle')&&fold216.includes('展开全文')&&
+  fold216.includes('…')&&!fold216.includes(long216));
+h.act('letter-fold-toggle',{dataset:{id:'fold216'}});
+const open216=h.textHTML('fold216',long216);
+check('v216 展开后显示全文并可收起',open216.includes(long216)&&open216.includes('收起全文'));
+h.act('letter-fold-toggle',{dataset:{id:'fold216'}});
+check('v216 折叠态只存内存，刷新后默认收起',!h.textHTML('fold216',long216).includes(long216));
+
+h.lettersReset();
+h.state().conversations=[
+  {id:'c1',type:'single',name:'甲',messages:[],inspOwn:false,background:null},
+  {id:'c2',type:'single',name:'乙',messages:[],inspOwn:false,background:null}
+];
+h.state().letters=[
+  {id:'oldU',role:'user',toConvId:'c1',blocks:[{t:'text',v:'旧信'}],text:'旧信',ts:now216-5000,replied:true,replyAt:0,archived:false,replyTo:null,threadId:null},
+  {id:'oldR',role:'system',kind:'reply',toConvId:'c1',toId:'oldU',threadId:'oldU',text:'旧回信',count:10,ts:now216-4500,read:false,archived:false},
+  {id:'oldUR2',role:'user',toConvId:'c1',blocks:[{t:'text',v:'再回'}],text:'再回',ts:now216-4200,replyTo:'oldR',threadId:'oldU',replied:true,replyAt:0,archived:false},
+  {id:'oldR3',role:'system',kind:'reply',toConvId:'c1',toId:'oldUR2',threadId:'oldU',text:'再回信',count:10,ts:now216-4000,read:false,archived:false},
+  {id:'oldP',role:'system',kind:'proactive',toConvId:'c2',text:'旧来信',count:11,ts:now216-3000,read:true,archived:false},
+  {id:'oldUR',role:'user',toConvId:'c2',blocks:[{t:'text',v:'旧追信'}],text:'旧追信',ts:now216-2000,replyTo:'oldP',threadId:'oldP',replied:false,replyAt:now216+60000,archived:false}
+];
+h.normalize();
+const migrated216=h.state().letters;
+check('v216 旧存档迁移不丢信且多轮回信归入同一线程',
+  migrated216.length===2&&migrated216.some(t=>t.id==='oldU'&&t.turns.length===4&&
+    ['oldU','oldR','oldUR2','oldR3'].every(id=>t.turns.some(x=>x.id===id)))&&
+  migrated216.some(t=>t.id==='oldP'&&t.turns.some(x=>x.id==='oldUR'))&&
+  h.state().lettersThreadVersion===2&&h.state().letterUnread===2);
 h.lettersReset();
 
 /* ---- v210 情绪反应面板 emoji 固定为指定 8 个 ---- */
@@ -900,6 +980,13 @@ check('v214 日历日期格不再渲染心情贴纸emoji模块',
   !/cal-emoji|cal-emojis/.test(calendar214));
 check('v214 日记详情内仍显示心情emoji',
   calendar214.includes('class="diary-emoji">😆</span>')&&calendar214.includes('日历贴纸测试'));
+
+/* ---- v215 存档读入前禁止写盘，避免刷新覆盖真实存档 ---- */
+const persistGuard215=h.persistGuard();
+check('v215 存档读入前触发刷新不会用默认状态覆盖已有存档',
+  persistGuard215.guarded.includes('SAVED_MARKER')&&!persistGuard215.guarded.includes('MEMORY_MARKER'));
+check('v215 存档就绪后写盘正常生效',
+  !persistGuard215.after.includes('SAVED_MARKER')&&persistGuard215.after.includes('MEMORY_MARKER'));
 
 if(testMode){
   check('?test=1 时写方法可用',typeof p.setScene==='function'&&typeof p.normalizeCheck==='function'&&typeof p.capture==='function');
