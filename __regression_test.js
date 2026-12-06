@@ -55,6 +55,7 @@ globalThis.__harness={
   appearance:()=>applyAppearance(),
   splashHide:()=>{const s=$('#splash');if(s)s.classList.add('hide');},
   statusBarColor:(dark,splash,palId)=>statusBarColor(dark,splash,paletteById(palId)),
+  statusBarMode:(dark,splash)=>statusBarMode(dark,splash),
   html:(m)=>messageHTML(m),
   palettes:()=>PALETTES,
   normalize:()=>{state=normalize(state);return state;},
@@ -305,23 +306,30 @@ h.state().config.palette='not-a-palette';
 check('非法配色值归一化回退默认',h.normalize().config.palette==='default');
 check('设置页与样式表含配色入口',src.includes('data-act="palette-set"')&&fs.readFileSync('style.css','utf8').includes('.palette-grid'));
 
-/* ---- v217：iOS 独立 App 系统状态栏颜色跟随整体配色（透明栏 + 顶部色带）---- */
+/* ---- v218：iOS 状态栏白天白底渐变（跟配色）/ 暗黑固定黑底 ---- */
 h.splashHide();
 h.state().config.theme='light';h.state().config.palette='default';h.appearance();
-check('v217 状态栏底色随所选配色变化并加深到白图标可读',
-  h.statusBarColor(false,false,'graypink')==='#846464'&&
-  h.statusBarColor(false,false,'beangreen')==='#5a6b61'&&
+check('v218 白天色带为白色渐变且终点随所选配色同步',
+  h.statusBarColor(false,false,'graypink')==='linear-gradient(180deg,#ffffff 0%,#E4C8CA 100%)'&&
+  h.statusBarColor(false,false,'beangreen')==='linear-gradient(180deg,#ffffff 0%,#BFC9C4 100%)'&&
   h.statusBarColor(false,false,'graypink')!==h.statusBarColor(false,false,'beangreen'));
-check('v217 开屏固定白底、暗色用页面底色、默认浅色用中性灰',
+check('v218 开屏纯白、暗黑纯黑、默认浅色渐变到默认灰浅阶',
   h.statusBarColor(false,true,'graypink')==='#ffffff'&&
-  h.statusBarColor(true,false,'graypink')==='#141414'&&
-  root.style['--status-bar-bg']==='#6b6b6b',root.style['--status-bar-bg']);
+  h.statusBarColor(true,false,'graypink')==='#000000'&&
+  h.statusBarColor(false,false,null)==='linear-gradient(180deg,#ffffff 0%,#e9e9e6 100%)'&&
+  root.style['--status-bar-bg']==='linear-gradient(180deg,#ffffff 0%,#e9e9e6 100%)',root.style['--status-bar-bg']);
 h.state().config.theme='light';h.state().config.palette='clay';h.appearance();
-check('v217 applyAppearance 同步写入 --status-bar-bg 变量',root.style['--status-bar-bg']==='#785f53',root.style['--status-bar-bg']);
-check('v217 iOS 独立 App 切透明状态栏并启用顶部色带 DOM/CSS 接线完整',
-  /sb\.content=\(themedSB\|\|\(dark&&!splashVisible\)\)\?'black-translucent':'default'/.test(src)&&
+check('v218 applyAppearance 同步写入渐变色带变量',
+  root.style['--status-bar-bg']==='linear-gradient(180deg,#ffffff 0%,'+h.palettes().find(p=>p.id==='clay').colors[2]+' 100%)',root.style['--status-bar-bg']);
+check('v218 状态栏样式白天 default / 暗黑 black / 开屏 default',
+  h.statusBarMode(false,false)==='default'&&
+  h.statusBarMode(true,false)==='black'&&
+  h.statusBarMode(true,true)==='default'&&
+  /sb\.content=statusBarMode\(dark,splashVisible\)/.test(src));
+check('v218 iOS 顶部色带 DOM/CSS 接线完整且暗黑 theme-color 为纯黑',
   src.includes("classList.toggle('statusbar-themed',themedSB)")&&
   fs.readFileSync('index.html','utf8').includes('id="status-bar-fill"')&&
+  fs.readFileSync('index.html','utf8').includes('<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">')&&
   /#status-bar-fill\{[^}]*background:var\(--status-bar-bg/.test(cssText)&&
   cssText.includes(':root.statusbar-themed #status-bar-fill{display:block}'));
 h.state().config.palette='default';h.appearance();
