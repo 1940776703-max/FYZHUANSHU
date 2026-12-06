@@ -54,8 +54,6 @@ globalThis.__harness={
   screen:(v)=>{ui.screen=v;},
   appearance:()=>applyAppearance(),
   splashHide:()=>{const s=$('#splash');if(s)s.classList.add('hide');},
-  statusBarColor:(dark,splash,palId)=>statusBarColor(dark,splash,paletteById(palId)),
-  statusBarMode:(dark,splash)=>statusBarMode(dark,splash),
   html:(m)=>messageHTML(m),
   palettes:()=>PALETTES,
   normalize:()=>{state=normalize(state);return state;},
@@ -306,33 +304,34 @@ h.state().config.palette='not-a-palette';
 check('非法配色值归一化回退默认',h.normalize().config.palette==='default');
 check('设置页与样式表含配色入口',src.includes('data-act="palette-set"')&&fs.readFileSync('style.css','utf8').includes('.palette-grid'));
 
-/* ---- v218：iOS 状态栏白天白底渐变（跟配色）/ 暗黑固定黑底 ---- */
+/* ---- v219：系统状态栏交给系统默认，网页侧画「状态栏色 → 网站色」渐变衔接 ---- */
 h.splashHide();
 h.state().config.theme='light';h.state().config.palette='default';h.appearance();
-check('v218 白天色带为白色渐变且终点随所选配色同步',
-  h.statusBarColor(false,false,'graypink')==='linear-gradient(180deg,#ffffff 0%,#E4C8CA 100%)'&&
-  h.statusBarColor(false,false,'beangreen')==='linear-gradient(180deg,#ffffff 0%,#BFC9C4 100%)'&&
-  h.statusBarColor(false,false,'graypink')!==h.statusBarColor(false,false,'beangreen'));
-check('v218 开屏纯白、暗黑纯黑、默认浅色渐变到默认灰浅阶',
-  h.statusBarColor(false,true,'graypink')==='#ffffff'&&
-  h.statusBarColor(true,false,'graypink')==='#000000'&&
-  h.statusBarColor(false,false,null)==='linear-gradient(180deg,#ffffff 0%,#e9e9e6 100%)'&&
-  root.style['--status-bar-bg']==='linear-gradient(180deg,#ffffff 0%,#e9e9e6 100%)',root.style['--status-bar-bg']);
-h.state().config.theme='light';h.state().config.palette='clay';h.appearance();
-check('v218 applyAppearance 同步写入渐变色带变量',
-  root.style['--status-bar-bg']==='linear-gradient(180deg,#ffffff 0%,'+h.palettes().find(p=>p.id==='clay').colors[2]+' 100%)',root.style['--status-bar-bg']);
-check('v218 状态栏样式白天 default / 暗黑 black / 开屏 default',
-  h.statusBarMode(false,false)==='default'&&
-  h.statusBarMode(true,false)==='black'&&
-  h.statusBarMode(true,true)==='default'&&
-  /sb\.content=statusBarMode\(dark,splashVisible\)/.test(src));
-check('v218 iOS 顶部色带 DOM/CSS 接线完整且暗黑 theme-color 为纯黑',
-  src.includes("classList.toggle('statusbar-themed',themedSB)")&&
-  fs.readFileSync('index.html','utf8').includes('id="status-bar-fill"')&&
-  fs.readFileSync('index.html','utf8').includes('<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">')&&
-  /#status-bar-fill\{[^}]*background:var\(--status-bar-bg/.test(cssText)&&
-  cssText.includes(':root.statusbar-themed #status-bar-fill{display:block}'));
-h.state().config.palette='default';h.appearance();
+check('v219 不再改写状态栏 meta、不再动态覆盖 theme-color',
+  !/sb\.content\s*=/.test(src)&&
+  !src.includes('syncThemeColor')&&
+  !src.includes('statusBarMode')&&
+  !src.includes('statusBarColor')&&
+  !src.includes("data-role','theme-override")&&
+  !/root\.setProperty\('--status-bar-bg'/.test(src));
+const html219=fs.readFileSync('index.html','utf8');
+check('v219 状态栏 meta 保留系统默认、theme-color 恢复静态 media',
+  html219.includes('<meta name="apple-mobile-web-app-status-bar-style" content="default">')&&
+  html219.includes('<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">')&&
+  html219.includes('<meta name="theme-color" content="#141414" media="(prefers-color-scheme: dark)">')&&
+  html219.includes('id="status-bar-fill"'));
+check('v219 渐变起点跟随系统偏好、终点为网站系统色 --bg',
+  cssText.includes('--sb-system:#f7f7f7')&&
+  cssText.includes('@media (prefers-color-scheme: dark){:root{--sb-system:#000000}}')&&
+  /#status-bar-fill\{[\s\S]*?top:env\(safe-area-inset-top,0px\)[\s\S]*?background:linear-gradient\(180deg,var\(--sb-system[^)]*\) 0%,var\(--bg\) 100%\)/.test(cssText));
+check('v219 渐变层仅独立 App 显示且低于弹窗、不挡交互',
+  cssText.includes(':root.standalone #status-bar-fill{display:block}')&&
+  /#status-bar-fill\{[^}]*z-index:4[^}]*pointer-events:none/.test(cssText)&&
+  /:root\.standalone \.topbar\{[\s\S]*?background:var\(--bg\)/.test(cssText));
+check('v219 applyAppearance 不再写入任何状态栏覆盖',
+  root.style['--status-bar-bg']===undefined&&
+  !root.classList.contains('statusbar-themed'),
+  String(root.style['--status-bar-bg']));
 
 const p=h.probe();
 check('只读探针方法可用',typeof p.consts==='function'&&typeof p.replyWeights==='function');

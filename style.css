@@ -162,11 +162,19 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
 .contact-badge{min-width:17px;height:17px;padding:0 4px;border-radius:9px;background:var(--text);color:var(--bg);font-size:10px;font-weight:600;line-height:17px;text-align:center;letter-spacing:0}
 .contact-row>svg{width:16px;height:16px;color:var(--muted)}
 
-/* v218：iOS 独立 App 顶部安全区色带。白天系统栏为 default（白底黑字），这条色带绘制
-   「白 → 网站配色浅阶」渐变，与系统配色同步；暗黑系统栏改 black 固定黑色，色带隐藏。
-   default 模式下 WebView 不含状态栏，safe-area 为 0，故给 12px 最小高度让渐变可见。 */
-#status-bar-fill{display:none;position:fixed;top:0;left:0;right:0;height:env(safe-area-inset-top,0px);min-height:12px;background:var(--status-bar-bg,#ffffff);z-index:300;pointer-events:none}
-:root.statusbar-themed #status-bar-fill{display:block}
+/* v219：系统状态栏（时间/信号/电池）由系统默认绘制，网页不改写任何 meta。
+   这里只在网页顶部加一层渐变，让「系统状态栏色」与「网站系统色 --bg」流畅衔接：
+   起点 --sb-system 跟随系统偏好（浅色白 / 深色黑），终点 --bg 跟随网站主题/配色。
+   渐变铺满顶部安全区并向下延伸一段，正好落在顶栏之上，z 低于顶栏内容不遮挡按钮。 */
+:root{--sb-system:#f7f7f7}
+@media (prefers-color-scheme: dark){:root{--sb-system:#000000}}
+#status-bar-fill{
+  display:none;position:fixed;top:env(safe-area-inset-top,0px);left:0;right:0;
+  height:18px;
+  background:linear-gradient(180deg,var(--sb-system,#f7f7f7) 0%,var(--bg) 100%);
+  z-index:4;pointer-events:none;
+}
+:root.standalone #status-bar-fill{display:block}
 
 /* ---------- topbar ---------- */
 .topbar{
