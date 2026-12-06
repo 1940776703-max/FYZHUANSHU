@@ -29,7 +29,10 @@
    v215 修复：刷新后内容全部消失——bindEvents 在 loadState 完成前就注册了 beforeunload/visibilitychange，页面若在存档读入前被刷新或隐藏，flushSave 会用初始默认状态覆盖真实存档；现在存档就绪前禁止写盘。
    v216 重构：书信模块改为线程模型——一封信 = 一条 thread，每次回信只追加 turn；写信列表只列用户寄出的整封，收信按联系人分类，详情完整显示每轮往来；超 100 字自动折叠；草稿只在写信入口恢复；旧存档一次性迁移。
    v217-v223 状态栏多次调整（跟随配色 / 渐变衔接 / 透明栏无痕 / 逐版回退），效果均不理想。
-   v224 最终决定：系统状态栏完全不参与网站逻辑——删除 JS 里所有改写状态栏 meta 与动态覆盖 theme-color 的代码，只保留 index.html 静态 meta（default + 按系统偏好 media 的 theme-color），由系统按自身浅/深色偏好原生绘制，不受网站主题影响。v211-v216 的其它功能改动全部保留。 */
+   v224 曾将状态栏完全交还系统并写死 default，但实测 iOS 深色偏好下状态栏仍白底（default 恒为白底黑字）。
+   v225 修正：状态栏改按「系统深浅色」在启动时设置——深色 black（黑底白字）、浅色 default（白底黑字），
+   在 index.html head 内联脚本最早时机执行并由 app.js 兜底，与网站主题无关；iOS 运行中切系统模式需重进 App。
+   theme-color 维持静态双 media（交回系统）；v211-v216 的其它功能改动全部保留。 */
 (function(){
 'use strict';
 
@@ -1658,6 +1661,16 @@ function cardsTXT(list){
 /* ------------------------------------------------------------- appearance */
 function systemPrefersDark(){
   try{return window.matchMedia('(prefers-color-scheme: dark)').matches;}catch(e){return false;}
+}
+/* v225：状态栏样式只由系统深浅色决定——深色 black（黑底白字）、浅色 default（白底黑字）。
+   与网站主题无关。iOS 独立 App 真正的设置点在 index.html head 的内联脚本（启动时最早时机），
+   这里再设一次作为其它 WebView 的兜底；绝不在 applyAppearance 中调用，避免网站切主题改状态栏。 */
+function statusBarStyleFor(dark){return dark?'black':'default';}
+function setStatusBarBySystem(){
+  try{
+    const sb=$('meta[name=apple-mobile-web-app-status-bar-style]');
+    if(sb)sb.setAttribute('content',statusBarStyleFor(systemPrefersDark()));
+  }catch(e){}
 }
 /* v108：仅安卓独立应用（WebAPK/桌面快捷方式）锁定手动主题。
    判定必须同时满足：UA 含 Android、以 standalone/fullscreen 显示、且不是 iOS（navigator.standalone 为 iOS）。
@@ -6731,6 +6744,7 @@ async function init(){
     ui.chatVisible[restoredConv]=nav.chatVisible;
   }
   const nd=new Date();ui.calYear=nd.getFullYear();ui.calMonth=nd.getMonth()+1;ui.calDay=todayKey();
+  setStatusBarBySystem(); /* v225：启动时按系统深浅色设定状态栏，与网站主题无关；仅限此处调用一次 */
   applyAppearance();
   registerSW();
   const h=location.hash.slice(1);
