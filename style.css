@@ -162,17 +162,17 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
 .contact-badge{min-width:17px;height:17px;padding:0 4px;border-radius:9px;background:var(--text);color:var(--bg);font-size:10px;font-weight:600;line-height:17px;text-align:center;letter-spacing:0}
 .contact-row>svg{width:16px;height:16px;color:var(--muted)}
 
-/* v220：独立 App 状态栏静态 black-translucent（系统图标固定白色、底色透明）。
-   系统 meta 只在启动时读一次，运行时改不生效——所以不再靠 JS 改 meta，改为网页自己在
-   顶部状态栏区绘制色带：起点 --sb-tone 够深（白图标可读），终点 --bg 跟随网站主题/配色。
-   切主题/配色时 JS 只改 --sb-tone 与 --bg 两个变量，色带瞬时跟随，无需重新进入 App。
-   色带盖住整个状态栏高度（top:0），到安全区下沿保持纯色，再向下渐变 20px 融入网页。 */
-:root{--sb-tone:#6f6f6f}
+/* v221：回退到 v219 状态栏方案——系统状态栏保持系统默认（白底黑字，不随主题变），
+   把 v220 的 black-translucent 透明栏 + 深灰色带撤掉（浅色主题那条深灰太突兀）。
+   这里只在网页顶部加一层浅渐变，让「系统状态栏色」与「网站系统色 --bg」流畅衔接：
+   起点 --sb-system 跟随系统偏好（浅色白 / 深色黑），终点 --bg 跟随网站主题/配色。 */
+:root{--sb-system:#f7f7f7}
+@media (prefers-color-scheme: dark){:root{--sb-system:#000000}}
 #status-bar-fill{
-  display:none;position:fixed;top:0;left:0;right:0;
-  height:calc(env(safe-area-inset-top,0px) + 20px);min-height:20px;
-  background:linear-gradient(180deg,var(--sb-tone) 0%,var(--sb-tone) env(safe-area-inset-top,0px),var(--bg) 100%);
-  z-index:210;pointer-events:none;
+  display:none;position:fixed;top:env(safe-area-inset-top,0px);left:0;right:0;
+  height:18px;
+  background:linear-gradient(180deg,var(--sb-system,#f7f7f7) 0%,var(--bg) 100%);
+  z-index:4;pointer-events:none;
 }
 :root.standalone #status-bar-fill{display:block}
 
