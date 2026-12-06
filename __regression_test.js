@@ -53,6 +53,8 @@ globalThis.__harness={
   append:(msg,conv)=>appendUserMessageDOM(msg,conv),
   screen:(v)=>{ui.screen=v;},
   appearance:()=>applyAppearance(),
+  splashHide:()=>{const s=$('#splash');if(s)s.classList.add('hide');},
+  statusBarColor:(dark,splash,palId)=>statusBarColor(dark,splash,paletteById(palId)),
   html:(m)=>messageHTML(m),
   palettes:()=>PALETTES,
   normalize:()=>{state=normalize(state);return state;},
@@ -302,6 +304,27 @@ check('默认配色清除全部覆盖变量',root.dataset.theme==='light'&&!root
 h.state().config.palette='not-a-palette';
 check('非法配色值归一化回退默认',h.normalize().config.palette==='default');
 check('设置页与样式表含配色入口',src.includes('data-act="palette-set"')&&fs.readFileSync('style.css','utf8').includes('.palette-grid'));
+
+/* ---- v217：iOS 独立 App 系统状态栏颜色跟随整体配色（透明栏 + 顶部色带）---- */
+h.splashHide();
+h.state().config.theme='light';h.state().config.palette='default';h.appearance();
+check('v217 状态栏底色随所选配色变化并加深到白图标可读',
+  h.statusBarColor(false,false,'graypink')==='#846464'&&
+  h.statusBarColor(false,false,'beangreen')==='#5a6b61'&&
+  h.statusBarColor(false,false,'graypink')!==h.statusBarColor(false,false,'beangreen'));
+check('v217 开屏固定白底、暗色用页面底色、默认浅色用中性灰',
+  h.statusBarColor(false,true,'graypink')==='#ffffff'&&
+  h.statusBarColor(true,false,'graypink')==='#141414'&&
+  root.style['--status-bar-bg']==='#6b6b6b',root.style['--status-bar-bg']);
+h.state().config.theme='light';h.state().config.palette='clay';h.appearance();
+check('v217 applyAppearance 同步写入 --status-bar-bg 变量',root.style['--status-bar-bg']==='#785f53',root.style['--status-bar-bg']);
+check('v217 iOS 独立 App 切透明状态栏并启用顶部色带 DOM/CSS 接线完整',
+  /sb\.content=\(themedSB\|\|\(dark&&!splashVisible\)\)\?'black-translucent':'default'/.test(src)&&
+  src.includes("classList.toggle('statusbar-themed',themedSB)")&&
+  fs.readFileSync('index.html','utf8').includes('id="status-bar-fill"')&&
+  /#status-bar-fill\{[^}]*background:var\(--status-bar-bg/.test(cssText)&&
+  cssText.includes(':root.statusbar-themed #status-bar-fill{display:block}'));
+h.state().config.palette='default';h.appearance();
 
 const p=h.probe();
 check('只读探针方法可用',typeof p.consts==='function'&&typeof p.replyWeights==='function');

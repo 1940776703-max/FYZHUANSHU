@@ -162,6 +162,12 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
 .contact-badge{min-width:17px;height:17px;padding:0 4px;border-radius:9px;background:var(--text);color:var(--bg);font-size:10px;font-weight:600;line-height:17px;text-align:center;letter-spacing:0}
 .contact-row>svg{width:16px;height:16px;color:var(--muted)}
 
+/* v217：iOS 独立 App 状态栏跟随整体配色。系统栏切为 black-translucent（白色图标），
+   这条固定色带铺在顶部安全区，颜色由 --status-bar-bg 提供，随主题/配色实时变化。
+   普通网页、开屏阶段不显示，保持系统默认外观。 */
+#status-bar-fill{display:none;position:fixed;top:0;left:0;right:0;height:env(safe-area-inset-top,0px);background:var(--status-bar-bg,#6b6b6b);z-index:300;pointer-events:none}
+:root.statusbar-themed #status-bar-fill{display:block}
+
 /* ---------- topbar ---------- */
 .topbar{
   height:calc(58px + env(safe-area-inset-top));min-height:calc(58px + env(safe-area-inset-top));

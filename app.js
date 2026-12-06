@@ -27,7 +27,8 @@
    v213 调整：公用字卡库手动新增时，分组下拉自动带入当前正在查看的具体分组；「全部分组」或分组已删除时回退「默认」。
    v214 调整：移除日历日期格子上的心情贴纸emoji展示模块；日记条目与心情选择功能保持不变。
    v215 修复：刷新后内容全部消失——bindEvents 在 loadState 完成前就注册了 beforeunload/visibilitychange，页面若在存档读入前被刷新或隐藏，flushSave 会用初始默认状态覆盖真实存档；现在存档就绪前禁止写盘。
-   v216 重构：书信模块改为线程模型——一封信 = 一条 thread，每次回信只追加 turn；写信列表只列用户寄出的整封，收信按联系人分类，详情完整显示每轮往来；超 100 字自动折叠；草稿只在写信入口恢复；旧存档一次性迁移。 */
+   v216 重构：书信模块改为线程模型——一封信 = 一条 thread，每次回信只追加 turn；写信列表只列用户寄出的整封，收信按联系人分类，详情完整显示每轮往来；超 100 字自动折叠；草稿只在写信入口恢复；旧存档一次性迁移。
+   v217 调整：iOS 独立 App 系统状态栏跟随整体配色——浅色选中莫兰迪配色时切透明栏（白色图标）+ 顶部安全区色带，颜色取所选主色加深；开屏/默认配色/普通网页保持原样。 */
 (function(){
 'use strict';
 
@@ -1717,6 +1718,15 @@ function saveNav(patch){
    切换状态栏颜色（运行期 JS 改单条 content 在 Android 上不可靠）。仅当处于开屏阶段或用户
    手动指定浅色/深色时，才在 head 最前面插一条无 media 的覆盖 meta 接管。 */
 let themeOverrideMeta=null;
+/* v217：iOS 独立 App 状态栏实际底色。系统只有 default/black/black-translucent 三种样式，
+   要让颜色跟配色走只能用透明栏 + 顶部色带；白色系统图标要求底色足够深，
+   故取所选配色的主色加深（与 --bubble-mine 同源）。开屏保持白色，暗色用页面底色。 */
+function statusBarColor(dark,splashVisible,palette){
+  if(splashVisible)return '#ffffff';
+  if(dark)return '#141414';
+  if(palette)return paletteDarken(palette.colors[0],.72);
+  return '#6b6b6b';
+}
 function syncThemeColor(dark,splashVisible,mode,paletteBg){
   const head=document.head;
   if(!head)return;
@@ -1792,12 +1802,20 @@ function applyAppearance(){
   const splash=$('#splash');
   const splashVisible=!!splash&&!splash.classList.contains('hide');
   const sb=$('meta[name=apple-mobile-web-app-status-bar-style]');
-  if(sb)sb.content=(dark&&!splashVisible)?'black-translucent':'default';
   /* 字号、配色与字体固定由样式表控制，清除旧版本可能残留的覆盖 */
   const root=document.documentElement.style;
   ['--accent','--fs','--font-base','--font-bubble'].forEach(k=>root.removeProperty(k));
   /* v173：浅色主题套用所选配色；暗黑模式不写任何覆盖变量，保持原样 */
   const pal=applyPalette(dark);
+  /* v217：iOS 独立 App 的系统状态栏跟随所选配色。系统栏只有 default/black/black-translucent
+     三种样式，iOS 不读 theme-color，因此改用透明栏（白色图标）+ 顶部安全区色带；
+     仅在浅色且选了莫兰迪配色时接管，默认配色与开屏阶段保持系统原样，暗色沿用原逻辑。 */
+  let iosSB=false;
+  try{iosSB=!!(navigator.standalone||(standalone&&isIOSDevice()));}catch(e){}
+  const themedSB=iosSB&&!splashVisible&&!!pal;
+  if(sb)sb.content=(themedSB||(dark&&!splashVisible))?'black-translucent':'default';
+  document.documentElement.classList.toggle('statusbar-themed',themedSB);
+  root.setProperty('--status-bar-bg',statusBarColor(dark,splashVisible,pal));
   syncThemeColor(dark,splashVisible,c.theme,pal&&pal.colors[3]);
   let st=$('#custom-style');
   if(!st){st=document.createElement('style');st.id='custom-style';document.head.appendChild(st);}
