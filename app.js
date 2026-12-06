@@ -31,8 +31,10 @@
    v217-v223 状态栏多次调整（跟随配色 / 渐变衔接 / 透明栏无痕 / 逐版回退），效果均不理想。
    v224 曾将状态栏完全交还系统并写死 default，但实测 iOS 深色偏好下状态栏仍白底（default 恒为白底黑字）。
    v225 修正：状态栏改按「系统深浅色」在启动时设置——深色 black（黑底白字）、浅色 default（白底黑字），
-   在 index.html head 内联脚本最早时机执行并由 app.js 兜底，与网站主题无关；iOS 运行中切系统模式需重进 App。
-   theme-color 维持静态双 media（交回系统）；v211-v216 的其它功能改动全部保留。 */
+   在 index.html head 内联脚本最早时机执行并由 app.js 兜底，与网站主题无关。
+   v226 跟进：iOS 主屏 App 运行中切系统深浅色无法无痕改状态栏（meta 只在加载时读、iOS 不认 theme-color），
+   故检测系统偏好相对启动快照变化、且仅 iOS 独立 App 时，保存数据后 reload 一次让 head 脚本重设 meta；
+   普通浏览器/Android 不受影响。theme-color 维持静态双 media；v211-v216 的其它功能改动全部保留。 */
 (function(){
 'use strict';
 
@@ -1671,6 +1673,27 @@ function setStatusBarBySystem(){
     const sb=$('meta[name=apple-mobile-web-app-status-bar-style]');
     if(sb)sb.setAttribute('content',statusBarStyleFor(systemPrefersDark()));
   }catch(e){}
+}
+/* v226：iOS 主屏 App 运行中切系统深浅色时状态栏不跟随（meta 只在加载时读一次，iOS 又不认 theme-color）。
+   唯一可行办法是检测系统偏好相对启动快照发生变化时，保存数据后 reload 一次，
+   让 index.html head 内联脚本按新偏好重设状态栏 meta。仅 iOS 独立 App 参与：
+   普通浏览器状态栏由浏览器控制、Android WebAPK 切深浅色会自行重建 Activity，都不该 reload。
+   reload 后重新建立快照，故不会循环。 */
+let bootSysDark=null;
+try{bootSysDark=systemPrefersDark();}catch(e){}
+function isIOSStandaloneApp(){
+  try{return navigator.standalone===true;}catch(e){return false;}
+}
+function shouldReloadForSystemTheme(standalone,bootDark,nowDark){
+  return !!(standalone&&typeof bootDark==='boolean'&&typeof nowDark==='boolean'&&nowDark!==bootDark);
+}
+function maybeReloadForSystemTheme(){
+  let now=false;
+  try{now=systemPrefersDark();}catch(e){return;}
+  if(!shouldReloadForSystemTheme(isIOSStandaloneApp(),bootSysDark,now))return;
+  try{saveLetterDraft();}catch(e){}
+  flushSave();
+  try{location.reload();}catch(e){}
 }
 /* v108：仅安卓独立应用（WebAPK/桌面快捷方式）锁定手动主题。
    判定必须同时满足：UA 含 Android、以 standalone/fullscreen 显示、且不是 iOS（navigator.standalone 为 iOS）。
@@ -6697,6 +6720,7 @@ function bindEvents(){
     /* 回到前台：Wake Lock 在页面隐藏时会被系统自动释放，需重新申请；心跳在后台仍持续运行 */
     if(state.config.keepAlive)requestWakeLock();
     syncSWConfig();syncSystemTheme();syncLayoutMetrics();reconcileBackground();reconcileAutoHangup();renderCurrent();
+    maybeReloadForSystemTheme(); /* v226：iOS 主屏 App 后台切了系统深浅色，回前台时重载跟随 */
   });
   window.addEventListener('pageshow',()=>{syncSystemTheme();syncLayoutMetrics();});
   if('serviceWorker' in navigator){
@@ -6707,7 +6731,7 @@ function bindEvents(){
   const mq=window.matchMedia('(prefers-color-scheme: dark)');
   /* 系统深浅切换时先打标记再同步主题：WebAPK 可能紧接着重建 Activity，
      标记用于在重建后的新页面里跳过开屏并恢复现场。 */
-  const onSystemThemeChange=()=>{markThemeSwitch();syncSystemTheme();};
+  const onSystemThemeChange=()=>{markThemeSwitch();syncSystemTheme();maybeReloadForSystemTheme();};
   if(mq.addEventListener)mq.addEventListener('change',onSystemThemeChange);
   else if(mq.addListener)mq.addListener(onSystemThemeChange);
 }
@@ -6734,6 +6758,7 @@ async function init(){
     (nav&&typeof nav.sysDark==='boolean'&&nav.sysDark!==systemPrefersDark()));
   state=await loadState();
   stateLoaded=true;
+  try{bootSysDark=systemPrefersDark();}catch(e){} /* v226：重载后的新页面重建系统偏好快照，避免循环重载 */
   await loadGateDone();
   /* v108：首次安装（无存档，makeDefaults 未经 normalize）在安卓独立应用里同样要锁定手动主题 */
   if(state.config.theme==='auto'&&androidStandalone()){state.config.theme=systemPrefersDark()?'dark':'light';flushSave();}
@@ -6800,7 +6825,9 @@ window.__rulesProbe={
   pick:(n,convId)=>pickCards(n,true,convId||activeConv()&&activeConv().id),
   join:()=>replyCount(),
   letterWeights:(convId)=>letterReplySourceWeights(convId||activeConv()&&activeConv().id).weights,
-  letterTexts:(convId)=>letterReplyTexts(convId||activeConv()&&activeConv().id)
+  letterTexts:(convId)=>letterReplyTexts(convId||activeConv()&&activeConv().id),
+  shouldReloadForSystemTheme:(standalone,bootDark,nowDark)=>shouldReloadForSystemTheme(standalone,bootDark,nowDark),
+  bootSysDark:()=>bootSysDark
 };
 if(/[?&]test=1(?:&|$|#)/.test(location.search)){
   window.__rulesProbe.capture=(text,convId)=>captureInspiration(text,convId||activeConv()&&activeConv().id);

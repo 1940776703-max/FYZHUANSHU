@@ -54,6 +54,7 @@ globalThis.__harness={
   screen:(v)=>{ui.screen=v;},
   appearance:()=>applyAppearance(),
   statusBarStyleFor:(dark)=>statusBarStyleFor(dark),
+  shouldReloadForSystemTheme:(s,b,n)=>shouldReloadForSystemTheme(s,b,n),
   splashHide:()=>{const s=$('#splash');if(s)s.classList.add('hide');},
   html:(m)=>messageHTML(m),
   palettes:()=>PALETTES,
@@ -351,6 +352,29 @@ check('v225 保留 v211-v216 全部功能（其他不动）',
   src.includes('migrateLettersToThreads')&&
   src.includes('letterThreadDetailHTML')&&
   typeof h.lettersReset==='function');
+
+/* ---- v226：iOS 主屏 App 系统深浅色变化时保存并 reload 一次，让 head 脚本重设状态栏 ---- */
+check('v226 重载判定：仅 iOS 独立 App + 系统偏好相对快照变化才触发',
+  h.shouldReloadForSystemTheme(true,false,true)===true&&
+  h.shouldReloadForSystemTheme(true,true,false)===true&&
+  h.shouldReloadForSystemTheme(true,false,false)===false&&
+  h.shouldReloadForSystemTheme(true,true,true)===false&&
+  h.shouldReloadForSystemTheme(false,false,true)===false&&
+  h.shouldReloadForSystemTheme(true,null,true)===false);
+check('v226 仅 iOS standalone 参与，普通浏览器/Android 不重载',
+  /function isIOSStandaloneApp\(\)\{[\s\S]{0,120}?navigator\.standalone===true/.test(src));
+check('v226 重载前先保存草稿并 flushSave，再 location.reload',
+  /function maybeReloadForSystemTheme\(\)\{[\s\S]{0,400}?saveLetterDraft\(\)[\s\S]{0,120}?flushSave\(\)[\s\S]{0,120}?location\.reload\(\)/.test(src));
+check('v226 挂接到系统主题 change 与回前台 visibilitychange 两处',
+  /onSystemThemeChange=\(\)=>\{markThemeSwitch\(\);syncSystemTheme\(\);maybeReloadForSystemTheme\(\);\}/.test(src)&&
+  /maybeReloadForSystemTheme\(\); \/\* v226：iOS 主屏 App 后台切了系统深浅色/.test(src));
+check('v226 重载后重建系统偏好快照避免循环重载',
+  /try\{bootSysDark=systemPrefersDark\(\);\}catch\(e\)\{\} \/\* v226/.test(src)&&
+  src.includes('let bootSysDark=null;'));
+check('v226 保留 v225 状态栏按系统深浅色设置（未回退）',
+  h.statusBarStyleFor(true)==='black'&&
+  h.statusBarStyleFor(false)==='default'&&
+  src.includes('setStatusBarBySystem(); /* v225'));
 
 const p=h.probe();
 check('只读探针方法可用',typeof p.consts==='function'&&typeof p.replyWeights==='function');
