@@ -304,40 +304,43 @@ h.state().config.palette='not-a-palette';
 check('非法配色值归一化回退默认',h.normalize().config.palette==='default');
 check('设置页与样式表含配色入口',src.includes('data-act="palette-set"')&&fs.readFileSync('style.css','utf8').includes('.palette-grid'));
 
-/* ---- v222：网页颜色与状态栏严格回退到 v214 原始逻辑（保留 v215/v216） ---- */
+/* ---- v224：系统状态栏完全不参与网站逻辑（浅色保持浅色、深色保持深色） ---- */
 h.splashHide();
 h.state().config.theme='light';h.state().config.palette='default';h.appearance();
-check('v222 applyAppearance 恢复 v214 状态栏 meta 逻辑（暗黑且开屏结束为 black-translucent）',
-  src.includes("sb.content=(dark&&!splashVisible)?'black-translucent':'default'")&&
-  src.includes("const splash=$('#splash')")&&
-  src.includes("const sb=$('meta[name=apple-mobile-web-app-status-bar-style]')")&&
-  !/statusBarMode|statusBarColor/.test(src));
-check('v222 恢复 v214 的 syncThemeColor 动态 theme-color',
-  src.includes('let themeOverrideMeta=null')&&
-  src.includes('function syncThemeColor(dark,splashVisible,mode,paletteBg)')&&
-  src.includes("data-role','theme-override")&&
-  src.includes("syncThemeColor(dark,splashVisible,c.theme,pal&&pal.colors[3])"));
-const html222=fs.readFileSync('index.html','utf8');
-check('v222 网页顶部色带 DOM/CSS 已彻底移除（回到 v214）',
-  !html222.includes('id="status-bar-fill"')&&
+check('v224 JS 绝不改写状态栏 meta（无 sb.content / black-translucent 操作）',
+  !/sb\.content\s*=/.test(src)&&
+  !src.includes("apple-mobile-web-app-status-bar-style]')")&&
+  !/statusBarMode|statusBarColor|statusbar-themed/.test(src)&&
+  !src.includes('black-translucent'));
+check('v224 JS 绝不动态覆盖 theme-color（syncThemeColor 已删除）',
+  !src.includes('syncThemeColor')&&
+  !src.includes('themeOverrideMeta')&&
+  !src.includes('theme-override')&&
+  !src.includes("setAttribute('name','theme-color')")&&
+  !/insertBefore\(themeOverrideMeta/.test(src));
+const html224=fs.readFileSync('index.html','utf8');
+check('v224 index.html 状态栏交给系统原生：default + 按系统偏好 media 的静态 theme-color',
+  html224.includes('<meta name="apple-mobile-web-app-status-bar-style" content="default">')&&
+  html224.includes('<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">')&&
+  html224.includes('<meta name="theme-color" content="#141414" media="(prefers-color-scheme: dark)">')&&
+  !html224.includes('data-role="theme-override"'));
+check('v224 网页顶部色带/旧变量全清（不受网站主题影响的过渡层也移除）',
+  !html224.includes('id="status-bar-fill"')&&
   !cssText.includes('status-bar-fill')&&
   !cssText.includes('--sb-system')&&
-  !cssText.includes('linear-gradient(180deg,var(--sb-system'));
-check('v222 --sb-tone / --status-bar-bg / statusbar-themed 旧残留全清',
+  !cssText.includes('--sb-tone')&&
+  !cssText.includes('--status-bar-bg')&&
   !src.includes("setProperty('--sb-tone'")&&
-  !src.includes("setProperty('--status-bar-bg'")&&
-  !src.includes("classList.toggle('statusbar-themed'")&&
-  root.style['--sb-tone']===undefined&&
-  root.style['--status-bar-bg']===undefined&&
-  !root.classList.contains('statusbar-themed'));
-check('v222 applyAppearance 接住 pal 并沿用 v214 配色映射',
-  src.includes('const pal=applyPalette(dark)')&&
+  !src.includes("setProperty('--status-bar-bg'"));
+check('v224 applyAppearance 沿用 v210 配色映射（仅网站颜色随主题变）',
   /root\.setProperty\('--bubble-mine',paletteDarken\(main,\.72\)\)/.test(src)&&
+  src.includes('applyPalette(dark)')&&
   h.state().config.palette==='default');
-check('v222 保留 v215 持久化保护与 v216 书信线程化（其他不动）',
+check('v224 保留 v211-v216 全部功能（其他不动）',
   src.includes('stateLoaded')&&
   src.includes('LETTER_THREAD_VERSION')&&
   src.includes('migrateLettersToThreads')&&
+  src.includes('letterThreadDetailHTML')&&
   typeof h.lettersReset==='function');
 
 const p=h.probe();

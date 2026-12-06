@@ -28,8 +28,8 @@
    v214 调整：移除日历日期格子上的心情贴纸emoji展示模块；日记条目与心情选择功能保持不变。
    v215 修复：刷新后内容全部消失——bindEvents 在 loadState 完成前就注册了 beforeunload/visibilitychange，页面若在存档读入前被刷新或隐藏，flushSave 会用初始默认状态覆盖真实存档；现在存档就绪前禁止写盘。
    v216 重构：书信模块改为线程模型——一封信 = 一条 thread，每次回信只追加 turn；写信列表只列用户寄出的整封，收信按联系人分类，详情完整显示每轮往来；超 100 字自动折叠；草稿只在写信入口恢复；旧存档一次性迁移。
-   v217-v221 状态栏多次调整（跟随配色 / 渐变衔接 / 透明栏无痕 / 回退），效果均不理想。
-   v222 回退：严格按 v214 存档恢复网页颜色与状态栏——撤销全部网页顶部色带（#status-bar-fill / --sb-system / --sb-tone / --status-bar-bg / statusbar-themed），applyAppearance 恢复 v214 的 sb.content（暗黑且开屏结束为 black-translucent，其余 default）与 syncThemeColor 动态 theme-color；v215 持久化修复与 v216 书信线程化保持不变。 */
+   v217-v223 状态栏多次调整（跟随配色 / 渐变衔接 / 透明栏无痕 / 逐版回退），效果均不理想。
+   v224 最终决定：系统状态栏完全不参与网站逻辑——删除 JS 里所有改写状态栏 meta 与动态覆盖 theme-color 的代码，只保留 index.html 静态 meta（default + 按系统偏好 media 的 theme-color），由系统按自身浅/深色偏好原生绘制，不受网站主题影响。v211-v216 的其它功能改动全部保留。 */
 (function(){
 'use strict';
 
@@ -1715,11 +1715,9 @@ function saveNav(patch){
     localStorage.setItem(NAV_KEY,JSON.stringify(data));
   }catch(e){}
 }
-/* v219：系统状态栏（时间/信号/电池）完全交给系统默认，JS 不再改写
-   apple-mobile-web-app-status-bar-style，也不再动态插入/覆盖 theme-color。
-   index.html 里预置的 light/dark 静态 media meta 由浏览器原生按系统偏好处理。
-   衔接渐变只做在网页侧：顶部安全区色带从「系统状态栏色」过渡到「网站系统色 --bg」，
-   两个端点都交给 CSS 变量，由媒体查询跟随系统偏好、由配色逻辑跟随主题。 */
+/* v224：系统状态栏完全交给系统原生——浅色保持浅色、深色保持深色，不受网站主题影响。
+   JS 不再改写 apple-mobile-web-app-status-bar-style，也不动态插入/覆盖 theme-color；
+   index.html 里预置的静态 meta（default + 按系统偏好 media 的 theme-color）由系统原生处理。 */
 /* v140：聊天背景按会话独立。图片挂在滚动容器上，滚动时背景不跟随移动；
    暗色模式把半透明黑层作为第一层，只压暗背景不影响消息。切换会话时由 renderChat 调用。 */
 function applyChatBackground(){
@@ -1735,28 +1733,6 @@ function applyChatBackground(){
     const veil=dark?'linear-gradient(rgba(0,0,0,.42),rgba(0,0,0,.42)),':'';
     bg.style.backgroundImage=veil+'url("'+bgSrc+'")';
   }else bg.style.backgroundImage='';
-}
-/* theme-color：HTML 里预置 light/dark 两条带 media 的静态 meta，交给浏览器按系统偏好原生
-   切换状态栏颜色（运行期 JS 改单条 content 在 Android 上不可靠）。仅当处于开屏阶段或用户
-   手动指定浅色/深色时，才在 head 最前面插一条无 media 的覆盖 meta 接管。 */
-let themeOverrideMeta=null;
-function syncThemeColor(dark,splashVisible,mode,paletteBg){
-  const head=document.head;
-  if(!head)return;
-  const needOverride=!!(splashVisible||mode==='dark'||mode==='light'||paletteBg);
-  if(!needOverride){
-    if(themeOverrideMeta){try{themeOverrideMeta.remove();}catch(e){}themeOverrideMeta=null;}
-    return;
-  }
-  const color=splashVisible?'#ffffff':(mode==='dark'?'#141414':(paletteBg||'#ffffff'));
-  if(!themeOverrideMeta){
-    themeOverrideMeta=document.createElement('meta');
-    themeOverrideMeta.setAttribute('name','theme-color');
-    themeOverrideMeta.setAttribute('data-role','theme-override');
-    head.insertBefore(themeOverrideMeta,head.firstChild);
-  }
-  themeOverrideMeta.content=color;
-  themeOverrideMeta.setAttribute('content',color);
 }
 /* v173：把配色映射到站点语义色变量。深→浅四阶分别用于强调、描边、气泡与底色。
    只在浅色主题写入内联变量；暗黑模式一律清除，保证暗黑外观完全不变。 */
@@ -1794,18 +1770,13 @@ function applyAppearance(){
   let standalone=false;
   try{standalone=!!(navigator.standalone||(window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches));}catch(e){}
   document.documentElement.classList.toggle('standalone',standalone);
-  /* iOS 独立 App：开屏动画为白色全屏，开场阶段用浅底黑字(default)状态栏与白底衔接；
-     动画结束后 light 主题维持 default，dark 主题改透明(black-translucent)让深色延伸顶部 */
-  const splash=$('#splash');
-  const splashVisible=!!splash&&!splash.classList.contains('hide');
-  const sb=$('meta[name=apple-mobile-web-app-status-bar-style]');
-  if(sb)sb.content=(dark&&!splashVisible)?'black-translucent':'default';
+  /* v224：系统状态栏不参与任何网站逻辑——由系统按自身浅/深色偏好原生绘制，
+     网站主题切换（含开屏）都不改写状态栏 meta，也不动态覆盖 theme-color。 */
   /* 字号、配色与字体固定由样式表控制，清除旧版本可能残留的覆盖 */
   const root=document.documentElement.style;
   ['--accent','--fs','--font-base','--font-bubble'].forEach(k=>root.removeProperty(k));
   /* v173：浅色主题套用所选配色；暗黑模式不写任何覆盖变量，保持原样 */
-  const pal=applyPalette(dark);
-  syncThemeColor(dark,splashVisible,c.theme,pal&&pal.colors[3]);
+  applyPalette(dark);
   let st=$('#custom-style');
   if(!st){st=document.createElement('style');st.id='custom-style';document.head.appendChild(st);}
   /* 气泡代码只编译到聊天区；预览使用同一编译函数，仅作用域不同 */
@@ -6732,8 +6703,7 @@ function startSplash(onDone){
   const sp=$('#splash');
   if(!sp){if(cb)cb();return;}
   let done=false;
-  /* 开场动画淡出移除后，按当前主题恢复状态栏：白色开场阶段为浅底黑字，
-     之后 light 主题维持浅底黑字，dark 主题改为透明让深色延伸顶部，均保证状态栏文字清晰 */
+  /* 开场动画淡出移除后重算页面外观；系统状态栏始终交给系统原生，不在这里改动 */
   const end=()=>{if(done)return;done=true;sp.classList.add('hide');setTimeout(()=>{sp.remove();applyAppearance();if(cb)cb();},760);};
   sp.addEventListener('click',end);
   setTimeout(end,2500);
