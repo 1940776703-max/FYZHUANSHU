@@ -30,7 +30,8 @@
    v216 重构：书信模块改为线程模型——一封信 = 一条 thread，每次回信只追加 turn；写信列表只列用户寄出的整封，收信按联系人分类，详情完整显示每轮往来；超 100 字自动折叠；草稿只在写信入口恢复；旧存档一次性迁移。
    v217 调整：iOS 独立 App 系统状态栏跟随整体配色——浅色选中莫兰迪配色时切透明栏（白色图标）+ 顶部安全区色带，颜色取所选主色加深；开屏/默认配色/普通网页保持原样。
    v218 调整：顶部状态栏按深浅色固定——白天 default 白底黑字 + 网页渐变色带（白色→网站配色浅阶），暗黑 black 黑底白字且隐藏色带；开屏保持 default 白底；安卓 theme-color 暗色改纯黑。
-   v219 调整：撤销 v217/v218 对系统状态栏的一切改写（status-bar-style 与 theme-color 全部恢复系统默认），改为只在网页侧状态栏与内容之间画渐变衔接层：起点取系统状态栏色（跟随 prefers-color-scheme：浅色白、深色黑），终点取网站系统色 --bg（随主题/配色），让两者流畅过渡。 */
+   v219 调整：撤销 v217/v218 对系统状态栏的一切改写（status-bar-style 与 theme-color 全部恢复系统默认），改为只在网页侧状态栏与内容之间画渐变衔接层：起点取系统状态栏色（跟随 prefers-color-scheme：浅色白、深色黑），终点取网站系统色 --bg（随主题/配色），让两者流畅过渡。
+   v220 调整：切主题状态栏要重新进入才生效的根因是 iOS 只在 App 启动时读一次状态栏 meta。改为把 apple-mobile-web-app-status-bar-style 静态写死 black-translucent（白色系统图标、透明底），状态栏颜色全交给网页顶部色带：起点 --sb-tone 随主题/配色即时写入（暗黑纯黑、浅色中灰、莫兰迪主色加深保证白图标可读），终点 --bg 随主题/配色，切主题只改 CSS 变量、瞬时无痕。 */
 (function(){
 'use strict';
 
@@ -1777,12 +1778,15 @@ function applyAppearance(){
   const root=document.documentElement.style;
   ['--accent','--fs','--font-base','--font-bubble'].forEach(k=>root.removeProperty(k));
   /* v173：浅色主题套用所选配色；暗黑模式不写任何覆盖变量，保持原样 */
-  applyPalette(dark);
-  /* v219：系统状态栏保持系统默认，JS 不改写任何状态栏/theme-color meta；
-     衔接渐变完全由 CSS 在网页顶部色带绘制（起点 --sb-system 跟随系统偏好，
-     终点 --bg 跟随网站主题/配色），这里只需清掉旧版本可能残留的覆盖变量。 */
+  const pal=applyPalette(dark);
+  /* v220：系统状态栏 meta 静态写死 black-translucent（只在 App 启动时读取），
+     JS 运行时绝不改 meta——改了 iOS 也不生效，这正是旧版「要重新进入」的根因。
+     状态栏颜色完全交给网页色带：起点 --sb-tone 在这里随主题/配色即时写入，
+     终点 --bg 由 applyPalette 写入；两者都是 CSS 变量，切主题瞬时生效、无需重进。
+     起点要够深让白色系统图标可读：暗黑纯黑、浅色默认中灰、莫兰迪用主色加深。 */
   root.removeProperty('--status-bar-bg');
   document.documentElement.classList.remove('statusbar-themed');
+  root.setProperty('--sb-tone',dark?'#000000':(pal?paletteDarken(pal.colors[0],.5):'#6f6f6f'));
   let st=$('#custom-style');
   if(!st){st=document.createElement('style');st.id='custom-style';document.head.appendChild(st);}
   /* 气泡代码只编译到聊天区；预览使用同一编译函数，仅作用域不同 */

@@ -304,34 +304,44 @@ h.state().config.palette='not-a-palette';
 check('非法配色值归一化回退默认',h.normalize().config.palette==='default');
 check('设置页与样式表含配色入口',src.includes('data-act="palette-set"')&&fs.readFileSync('style.css','utf8').includes('.palette-grid'));
 
-/* ---- v219：系统状态栏交给系统默认，网页侧画「状态栏色 → 网站色」渐变衔接 ---- */
+/* ---- v220：透明栏 + 网页色带，切主题无痕（不再需要重新进入 App） ---- */
 h.splashHide();
-h.state().config.theme='light';h.state().config.palette='default';h.appearance();
-check('v219 不再改写状态栏 meta、不再动态覆盖 theme-color',
+check('v220 JS 运行时绝不改写状态栏 meta / theme-color（改了 iOS 也不生效）',
   !/sb\.content\s*=/.test(src)&&
   !src.includes('syncThemeColor')&&
   !src.includes('statusBarMode')&&
   !src.includes('statusBarColor')&&
   !src.includes("data-role','theme-override")&&
   !/root\.setProperty\('--status-bar-bg'/.test(src));
-const html219=fs.readFileSync('index.html','utf8');
-check('v219 状态栏 meta 保留系统默认、theme-color 恢复静态 media',
-  html219.includes('<meta name="apple-mobile-web-app-status-bar-style" content="default">')&&
-  html219.includes('<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">')&&
-  html219.includes('<meta name="theme-color" content="#141414" media="(prefers-color-scheme: dark)">')&&
-  html219.includes('id="status-bar-fill"'));
-check('v219 渐变起点跟随系统偏好、终点为网站系统色 --bg',
-  cssText.includes('--sb-system:#f7f7f7')&&
-  cssText.includes('@media (prefers-color-scheme: dark){:root{--sb-system:#000000}}')&&
-  /#status-bar-fill\{[\s\S]*?top:env\(safe-area-inset-top,0px\)[\s\S]*?background:linear-gradient\(180deg,var\(--sb-system[^)]*\) 0%,var\(--bg\) 100%\)/.test(cssText));
-check('v219 渐变层仅独立 App 显示且低于弹窗、不挡交互',
+const html220=fs.readFileSync('index.html','utf8');
+check('v220 状态栏 meta 静态写死 black-translucent、theme-color 保持静态 media',
+  html220.includes('<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">')&&
+  html220.includes('<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">')&&
+  html220.includes('<meta name="theme-color" content="#141414" media="(prefers-color-scheme: dark)">')&&
+  html220.includes('id="status-bar-fill"'));
+check('v220 色带覆盖整个状态栏(top:0)且起点 --sb-tone 终点 --bg',
+  cssText.includes(':root{--sb-tone:#6f6f6f}')&&
+  /#status-bar-fill\{[\s\S]*?top:0;left:0;right:0;[\s\S]*?background:linear-gradient\(180deg,var\(--sb-tone\) 0%,var\(--sb-tone\) env\(safe-area-inset-top,0px\),var\(--bg\) 100%\)/.test(cssText));
+check('v220 色带仅独立 App 显示、z-index 高于开屏保证白图标可见、不挡交互',
   cssText.includes(':root.standalone #status-bar-fill{display:block}')&&
-  /#status-bar-fill\{[^}]*z-index:4[^}]*pointer-events:none/.test(cssText)&&
-  /:root\.standalone \.topbar\{[\s\S]*?background:var\(--bg\)/.test(cssText));
-check('v219 applyAppearance 不再写入任何状态栏覆盖',
-  root.style['--status-bar-bg']===undefined&&
-  !root.classList.contains('statusbar-themed'),
-  String(root.style['--status-bar-bg']));
+  /#status-bar-fill\{[^}]*z-index:210[^}]*pointer-events:none/.test(cssText));
+/* 切主题/配色时 --sb-tone 即时变化，暗黑纯黑、浅色默认中灰、莫兰迪用主色加深 */
+h.state().config.theme='dark';h.state().config.palette='default';h.appearance();
+const toneDark=root.style['--sb-tone'];
+h.state().config.theme='light';h.state().config.palette='default';h.appearance();
+const toneDefault=root.style['--sb-tone'];
+h.state().config.theme='light';h.state().config.palette='graypink';h.appearance();
+const tonePink=root.style['--sb-tone'];
+h.state().config.theme='light';h.state().config.palette='beangreen';h.appearance();
+const toneGreen=root.style['--sb-tone'];
+check('v220 --sb-tone 随主题/配色即时写入：暗黑纯黑、浅色中灰、莫兰迪主色加深',
+  toneDark==='#000000'&&toneDefault==='#6f6f6f'&&
+  tonePink==='#5c4646'&&toneGreen==='#3f4a44'&&
+  tonePink!==toneGreen&&toneDefault!==toneDark,
+  JSON.stringify({toneDark,toneDefault,tonePink,toneGreen}));
+check('v220 不再写 --status-bar-bg / statusbar-themed 旧残留',
+  root.style['--status-bar-bg']===undefined&&!root.classList.contains('statusbar-themed'));
+h.state().config.palette='default';h.appearance();
 
 const p=h.probe();
 check('只读探针方法可用',typeof p.consts==='function'&&typeof p.replyWeights==='function');
