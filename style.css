@@ -162,20 +162,6 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
 .contact-badge{min-width:17px;height:17px;padding:0 4px;border-radius:9px;background:var(--text);color:var(--bg);font-size:10px;font-weight:600;line-height:17px;text-align:center;letter-spacing:0}
 .contact-row>svg{width:16px;height:16px;color:var(--muted)}
 
-/* v221：回退到 v219 状态栏方案——系统状态栏保持系统默认（白底黑字，不随主题变），
-   把 v220 的 black-translucent 透明栏 + 深灰色带撤掉（浅色主题那条深灰太突兀）。
-   这里只在网页顶部加一层浅渐变，让「系统状态栏色」与「网站系统色 --bg」流畅衔接：
-   起点 --sb-system 跟随系统偏好（浅色白 / 深色黑），终点 --bg 跟随网站主题/配色。 */
-:root{--sb-system:#f7f7f7}
-@media (prefers-color-scheme: dark){:root{--sb-system:#000000}}
-#status-bar-fill{
-  display:none;position:fixed;top:env(safe-area-inset-top,0px);left:0;right:0;
-  height:18px;
-  background:linear-gradient(180deg,var(--sb-system,#f7f7f7) 0%,var(--bg) 100%);
-  z-index:4;pointer-events:none;
-}
-:root.standalone #status-bar-fill{display:block}
-
 /* ---------- topbar ---------- */
 .topbar{
   height:calc(58px + env(safe-area-inset-top));min-height:calc(58px + env(safe-area-inset-top));

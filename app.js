@@ -28,11 +28,8 @@
    v214 调整：移除日历日期格子上的心情贴纸emoji展示模块；日记条目与心情选择功能保持不变。
    v215 修复：刷新后内容全部消失——bindEvents 在 loadState 完成前就注册了 beforeunload/visibilitychange，页面若在存档读入前被刷新或隐藏，flushSave 会用初始默认状态覆盖真实存档；现在存档就绪前禁止写盘。
    v216 重构：书信模块改为线程模型——一封信 = 一条 thread，每次回信只追加 turn；写信列表只列用户寄出的整封，收信按联系人分类，详情完整显示每轮往来；超 100 字自动折叠；草稿只在写信入口恢复；旧存档一次性迁移。
-   v217 调整：iOS 独立 App 系统状态栏跟随整体配色——浅色选中莫兰迪配色时切透明栏（白色图标）+ 顶部安全区色带，颜色取所选主色加深；开屏/默认配色/普通网页保持原样。
-   v218 调整：顶部状态栏按深浅色固定——白天 default 白底黑字 + 网页渐变色带（白色→网站配色浅阶），暗黑 black 黑底白字且隐藏色带；开屏保持 default 白底；安卓 theme-color 暗色改纯黑。
-   v219 调整：撤销 v217/v218 对系统状态栏的一切改写（status-bar-style 与 theme-color 全部恢复系统默认），改为只在网页侧状态栏与内容之间画渐变衔接层：起点取系统状态栏色（跟随 prefers-color-scheme：浅色白、深色黑），终点取网站系统色 --bg（随主题/配色），让两者流畅过渡。
-   v220 调整：曾把状态栏改静态 black-translucent + 深灰色带追求无痕切换，但浅色主题那条深灰太突兀，效果更差。
-   v221 回退：状态栏恢复 v219 方案——meta 固定 default（系统默认白底黑字，不随主题变），网页侧只画一层浅色渐变（--sb-system→--bg）做衔接；移除 v220 的 --sb-tone 透明栏色带。 */
+   v217-v221 状态栏多次调整（跟随配色 / 渐变衔接 / 透明栏无痕 / 回退），效果均不理想。
+   v222 回退：严格按 v214 存档恢复网页颜色与状态栏——撤销全部网页顶部色带（#status-bar-fill / --sb-system / --sb-tone / --status-bar-bg / statusbar-themed），applyAppearance 恢复 v214 的 sb.content（暗黑且开屏结束为 black-translucent，其余 default）与 syncThemeColor 动态 theme-color；v215 持久化修复与 v216 书信线程化保持不变。 */
 (function(){
 'use strict';
 
@@ -1739,6 +1736,28 @@ function applyChatBackground(){
     bg.style.backgroundImage=veil+'url("'+bgSrc+'")';
   }else bg.style.backgroundImage='';
 }
+/* theme-color：HTML 里预置 light/dark 两条带 media 的静态 meta，交给浏览器按系统偏好原生
+   切换状态栏颜色（运行期 JS 改单条 content 在 Android 上不可靠）。仅当处于开屏阶段或用户
+   手动指定浅色/深色时，才在 head 最前面插一条无 media 的覆盖 meta 接管。 */
+let themeOverrideMeta=null;
+function syncThemeColor(dark,splashVisible,mode,paletteBg){
+  const head=document.head;
+  if(!head)return;
+  const needOverride=!!(splashVisible||mode==='dark'||mode==='light'||paletteBg);
+  if(!needOverride){
+    if(themeOverrideMeta){try{themeOverrideMeta.remove();}catch(e){}themeOverrideMeta=null;}
+    return;
+  }
+  const color=splashVisible?'#ffffff':(mode==='dark'?'#141414':(paletteBg||'#ffffff'));
+  if(!themeOverrideMeta){
+    themeOverrideMeta=document.createElement('meta');
+    themeOverrideMeta.setAttribute('name','theme-color');
+    themeOverrideMeta.setAttribute('data-role','theme-override');
+    head.insertBefore(themeOverrideMeta,head.firstChild);
+  }
+  themeOverrideMeta.content=color;
+  themeOverrideMeta.setAttribute('content',color);
+}
 /* v173：把配色映射到站点语义色变量。深→浅四阶分别用于强调、描边、气泡与底色。
    只在浅色主题写入内联变量；暗黑模式一律清除，保证暗黑外观完全不变。 */
 const PALETTE_VARS=['--outer','--bg','--surface','--surface-2','--muted','--line','--line-strong',
@@ -1775,17 +1794,18 @@ function applyAppearance(){
   let standalone=false;
   try{standalone=!!(navigator.standalone||(window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches));}catch(e){}
   document.documentElement.classList.toggle('standalone',standalone);
+  /* iOS 独立 App：开屏动画为白色全屏，开场阶段用浅底黑字(default)状态栏与白底衔接；
+     动画结束后 light 主题维持 default，dark 主题改透明(black-translucent)让深色延伸顶部 */
+  const splash=$('#splash');
+  const splashVisible=!!splash&&!splash.classList.contains('hide');
+  const sb=$('meta[name=apple-mobile-web-app-status-bar-style]');
+  if(sb)sb.content=(dark&&!splashVisible)?'black-translucent':'default';
   /* 字号、配色与字体固定由样式表控制，清除旧版本可能残留的覆盖 */
   const root=document.documentElement.style;
   ['--accent','--fs','--font-base','--font-bubble'].forEach(k=>root.removeProperty(k));
   /* v173：浅色主题套用所选配色；暗黑模式不写任何覆盖变量，保持原样 */
-  applyPalette(dark);
-  /* v221：回退到 v219 状态栏方案——系统状态栏保持系统默认，JS 不改写任何状态栏/theme-color meta；
-     衔接渐变完全由 CSS 在网页顶部色带绘制（起点 --sb-system 跟随系统偏好，
-     终点 --bg 跟随网站主题/配色），这里只需清掉旧版本可能残留的覆盖变量。 */
-  root.removeProperty('--status-bar-bg');
-  root.removeProperty('--sb-tone');
-  document.documentElement.classList.remove('statusbar-themed');
+  const pal=applyPalette(dark);
+  syncThemeColor(dark,splashVisible,c.theme,pal&&pal.colors[3]);
   let st=$('#custom-style');
   if(!st){st=document.createElement('style');st.id='custom-style';document.head.appendChild(st);}
   /* 气泡代码只编译到聊天区；预览使用同一编译函数，仅作用域不同 */
