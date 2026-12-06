@@ -21,7 +21,11 @@
    ② 门禁期间背景 inert + 焦点陷阱，未输入正确密码前看不到也 Tab 不到控件；
    ③ 系统回信与主动寄信彻底分离，读回信不再重置周期，存档来信后周期照常刷新；
    ④ 删除联系人时清除其全部数据；⑤ 自定义气泡关键帧/字体加唯一前缀作用域；
-   ⑥ 日记按联系人独立调度、消息按时间排序并加总量上限、限制远程图片、修正层级与缩放。 */
+   ⑥ 日记按联系人独立调度、消息按时间排序并加总量上限、限制远程图片、修正层级与缩放。
+   v211 调整：书信首页由左右双栏改为上下两个横向板块——上「写信」、下「收信」；写信板块进入用户主动寄出的往来列表（含草稿箱），收信板块进入系统寄出的往来列表；两级返回，右上角铅笔写新信入口保留。
+   v212 修复：字卡库/专属字卡手动新增点击保存无反应——非专属场景把三元兜底分支的 oc.id 无条件求值导致 TypeError；现在仅在专属场景计算子分组。
+   v213 调整：公用字卡库手动新增时，分组下拉自动带入当前正在查看的具体分组；「全部分组」或分组已删除时回退「默认」。
+   v214 调整：移除日历日期格子上的心情贴纸emoji展示模块；日记条目与心情选择功能保持不变。 */
 (function(){
 'use strict';
 
@@ -1075,7 +1079,7 @@ function flushSave(){
 function saveState(){clearTimeout(saveTimer);saveTimer=setTimeout(flushSave,100);}
 
 /* ----------------------------------------------------------- small pieces */
-const ui={screen:'conversations',convId:null,draft:'',draftConv:null,draftComposing:false,typing:false,typingConv:null,typingText:'正在输入',peek:new Set(),locatedId:null,selected:new Set(),groupSelected:new Set(),ownGroupSelected:new Set(),filter:TEXT_MODULE,cardGroup:'全部',query:'',moveTargets:[],pendingConfirm:null,replyTimers:{},replyBatch:{},userMsgTick:{},replyCheckTimers:{},proTimer:null,nextProactiveAt:0,keepAliveTimer:null,wakeLock:null,wakeLockGen:0,toastTimer:null,recording:null,voiceAudio:null,voicePlayingId:null,profileTarget:null,contactDraft:null,editingContactId:null,chatFrom:null,longPressAt:0,lastPokeTap:0,cardImages:[],cssDraft:null,quizDraft:null,quizEditingId:null,quizTimers:{},reactionTimers:{},quoteTarget:null,call:null,callTimer:null,callIncomingTimer:null,callConnectTimer:null,callAutoHangTimer:null,callMissTimer:null,callMiniDrag:null,plusOpen:false,calYear:0,calMonth:0,calDay:null,diaryEmoji:null,diaryStatus:null,diaryText:'',diaryTimer:null,diaryNextAt:0,letterDraft:null,letterTo:null,letterView:'list',letterActiveId:null,letterTimers:{},letterQuoteExpanded:false,letterDraftExit:null,letterComposeOpen:false,letterReplyTo:null,keepAliveExampleAt:0,keepAliveExampleDue:0,ownConvId:null,ownFilter:TEXT_MODULE,ownGroup:'默认',inspFilter:'global',inputCache:{},wordStatMonth:'',wordStatConv:'',callLogPage:0,chatVisible:{},chatLoadingMore:false};
+const ui={screen:'conversations',convId:null,draft:'',draftConv:null,draftComposing:false,typing:false,typingConv:null,typingText:'正在输入',peek:new Set(),locatedId:null,selected:new Set(),groupSelected:new Set(),ownGroupSelected:new Set(),filter:TEXT_MODULE,cardGroup:'全部',query:'',moveTargets:[],pendingConfirm:null,replyTimers:{},replyBatch:{},userMsgTick:{},replyCheckTimers:{},proTimer:null,nextProactiveAt:0,keepAliveTimer:null,wakeLock:null,wakeLockGen:0,toastTimer:null,recording:null,voiceAudio:null,voicePlayingId:null,profileTarget:null,contactDraft:null,editingContactId:null,chatFrom:null,longPressAt:0,lastPokeTap:0,cardImages:[],cssDraft:null,quizDraft:null,quizEditingId:null,quizTimers:{},reactionTimers:{},quoteTarget:null,call:null,callTimer:null,callIncomingTimer:null,callConnectTimer:null,callAutoHangTimer:null,callMissTimer:null,callMiniDrag:null,plusOpen:false,calYear:0,calMonth:0,calDay:null,diaryEmoji:null,diaryStatus:null,diaryText:'',diaryTimer:null,diaryNextAt:0,letterDraft:null,letterTo:null,letterView:'list',letterListFrom:'',letterActiveId:null,letterTimers:{},letterQuoteExpanded:false,letterDraftExit:null,letterComposeOpen:false,letterReplyTo:null,keepAliveExampleAt:0,keepAliveExampleDue:0,ownConvId:null,ownFilter:TEXT_MODULE,ownGroup:'默认',inspFilter:'global',inputCache:{},wordStatMonth:'',wordStatConv:'',callLogPage:0,chatVisible:{},chatLoadingMore:false};
 /* v139：iOS 上中文输入法组合期间点击按钮会让输入框先失焦并把未上屏文本清空，
    导致 group-add 等从 DOM 读到空值而判定「请输入名称」。这里在 input / compositionend
    阶段把弹窗输入框的值实时缓存，按钮读取时以缓存兜底，避免 iOS 上添加分组失败。 */
@@ -4027,21 +4031,12 @@ function renderCalendar(){
   const grid=cells.map(c=>{
     if(!c.day)return '<span class="cal-cell empty"></span>';
     const day=state.diary&&state.diary[c.key];
-    const entries=day&&day.entries?day.entries:[];
-    /* 日历格子同时展示自己与系统的最新心情贴纸：各自按时间取最新的一条，互不影响 */
-    let selfEmo='',otherEmo='',selfTs=-1,otherTs=-1;
-    entries.forEach(e=>{
-      if(!e||!e.emoji)return;
-      const ts=Number(e.ts)||0;
-      if(e.who==='self'&&ts>=selfTs){selfTs=ts;selfEmo=e.emoji;}
-      else if(e.who==='other'&&ts>=otherTs){otherTs=ts;otherEmo=e.emoji;}
-    });
+    /* v214：移除日期格子上的心情贴纸emoji展示模块；日记条目内的心情emoji照常显示 */
     const isToday=c.key===tk,isSel=c.key===sel;
     const label=dayLabel(y,m,c.day);
     return '<button class="cal-cell'+(isToday?' today':'')+(isSel?' sel':'')+'" data-act="cal-day" data-key="'+c.key+'">'+
       '<span class="cal-num">'+c.day+'</span>'+
       '<span class="cal-lunar">'+esc(label)+'</span>'+
-      ((selfEmo||otherEmo)?'<span class="cal-emojis">'+(selfEmo?'<span class="cal-emoji self">'+esc(selfEmo)+'</span>':'')+(otherEmo?'<span class="cal-emoji other">'+esc(otherEmo)+'</span>':'')+'</span>':'')+
     '</button>';
   }).join('');
   const selDate=parseKey(sel);
@@ -4878,13 +4873,38 @@ function letterComposeInnerHTML(){
     '<div class="letter-compose">'+body+'</div>'+
     '<div class="letter-compose-foot"><button class="btn ghost" data-act="letter-cancel">取消</button><button class="btn primary" data-act="letter-save">寄出信件</button></div>';
 }
+/* v211：书信首页改为上下两个横向板块——上「写信」、下「收信」，各自点击进入对应往来列表 */
+function letterHomeHTML(){
+  const mine=(state.letters||[]).filter(l=>l.role==='user').length;
+  const incoming=(state.letters||[]).filter(l=>l.role==='system').length;
+  const unread=(state.letters||[]).filter(l=>l.role==='system'&&!l.read).length;
+  const drafts=Object.keys(state.letterDrafts||{}).length;
+  const tile=(act,title,desc,count,extra)=>
+    '<button class="letter-tile" data-act="'+act+'">'+
+      '<span class="letter-tile-title">'+title+'</span>'+
+      '<span class="letter-tile-desc">'+desc+'</span>'+
+      '<span class="letter-tile-foot">'+count+(extra||'')+'</span>'+
+      '<span class="letter-tile-arrow">'+ic('back',18)+'</span>'+
+    '</button>';
+  return '<div class="letter-home">'+
+    tile('letter-sent-list','写 信','点右上角铅笔写信；对方会在 12–24 小时内随机摘录 10–20 条字卡回信。',mine+' 封往来',drafts?' · '+drafts+' 份草稿':'')+
+    tile('letter-inbox-list','收 信','系统会在 3 天周期内随机寄信；来信右上角标注查看状态。看完后隔 3 天开启新一轮寄信周期，来信可回复或存档。',incoming+' 封来信',unread?'<span class="letter-tile-badge">'+unread+'</span>':'')+
+    '</div>';
+}
+/* v211：写信往来列表——只列用户主动寄出的信（role=user），含系统回信往来；草稿箱置顶 */
+function letterSentListHTML(){
+  const mine=(state.letters||[]).filter(l=>l.role==='user');
+  const list=letterListByConv(mine,'我 · 来信',false);
+  return '<div class="letter-intro"><div class="letter-intro-title">写 信</div><p>这里是你主动寄出的往来信件；点右上角铅笔写新信，对方会在 12–24 小时内随机摘录 10–20 条字卡回信。</p></div>'+
+    letterDraftsHTML()+list;
+}
 function letterComposeTeaserHTML(){
   return '<div class="letter-compose-head"><div class="letter-compose-title">写 信</div>'+
     '<p class="letter-compose-hint">点右上角铅笔写信；对方会在 12–24 小时内随机摘录 10–20 条字卡回信。</p></div>'+
     letterDraftsHTML();
 }
 function renderLetterCompose(){
-  const pane=$('#screen-letters .letter-compose-scroll');
+  const pane=$('#screen-letters .letter-body');
   if(!pane){renderLetters();return;}
   pane.innerHTML=letterComposeInnerHTML();
 }
@@ -4920,7 +4940,7 @@ function letterThreadInnerHTML(letter){
   return '<div class="letter-reply-meta">'+letterDateStr(letter.ts)+' · 我的信</div>'+body;
 }
 function renderLetterThread(letter){
-  const pane=$('#screen-letters .letter-inbox-scroll');
+  const pane=$('#screen-letters .letter-body');
   if(!pane){renderLetters();return;}
   pane.innerHTML=letterThreadInnerHTML(letter);
 }
@@ -4954,62 +4974,89 @@ function letterIncomingThreadHTML(letter){
       '<button class="btn ghost" data-act="letter-incoming-archive">'+ic('archive',16)+'<span>标记为已存档</span></button></div>';
   return '<div class="letter-reply-meta">'+letterDateStr(letter.ts)+' · 收到的信</div>'+body;
 }
-function letterInboxListHTML(){
+/* v211：按联系人分组渲染往来信件列表，写信列表传 role=user、收信列表传 role=system */
+function letterListByConv(list,ownLabel,isSystem){
   const convs=diaryConvIds().map(id=>convById(id)).filter(Boolean);
   const letterItem=l=>{
-    const isSys=l.role==='system';
-    const from=isSys&&l.toId?(state.letters||[]).find(x=>x.id===l.toId):null;
     const d=new Date(l.ts);
-    const unreadReply=!isSys&&(state.letters||[]).some(x=>x.role==='system'&&x.toId===l.id&&!x.read);
-    const dot=isSys?!l.read:unreadReply;
-    const tag=isSys
+    const unreadReply=!isSystem&&(state.letters||[]).some(x=>x.role==='system'&&x.toId===l.id&&!x.read);
+    const dot=isSystem?!l.read:unreadReply;
+    const tag=isSystem
       ?'<span class="letter-item-tag '+(l.read?'seen':'unseen')+'">'+(l.read?'已查看':'未查看')+'</span>'
-      :'<span class="letter-item-tag">'+(l.archived?'已存档':(l.replied?'已回信':'等待回信'))+'</span>';
+      :'<span class="letter-item-tag">'+(l.archived?'已存档':(l.replied||(state.letters||[]).some(x=>x.role==='system'&&x.toId===l.id)?'已回信':'等待回信'))+'</span>';
     const time='<span class="letter-item-time">'+String(d.getMonth()+1).padStart(2,'0')+'.'+String(d.getDate()).padStart(2,'0')+' '+fmtTime(l.ts)+'</span>';
+    const from=isSystem&&l.toId?(state.letters||[]).find(x=>x.id===l.toId):null;
+    const label=isSystem?(l.kind==='proactive'?'对方 · 来信':'对方 · 回信'):ownLabel;
     return '<button class="letter-item'+(dot?' unread':'')+(l.archived?' archived':'')+'" data-act="letter-open" data-id="'+esc(l.id)+'">'+
-      '<span class="letter-item-head"><span>'+(isSys?((l.kind==='proactive'?'对方 · 来信':'对方 · 回信')):'我 · 来信')+(isSys?'':tag)+'</span>'+(isSys?tag:time)+'</span>'+
-      (isSys?time:'')+
+      '<span class="letter-item-head"><span>'+label+(isSystem?'':tag)+'</span>'+(isSystem?tag:time)+'</span>'+
+      (isSystem?time:'')+
       '<span class="letter-item-preview">'+esc(letterPlain(l).slice(0,72))+'</span>'+
-      (isSys&&from?'<span class="letter-item-quote">回信针对你 '+esc(letterPlain(from).slice(0,24))+'…</span>':'')+
+      (isSystem&&from?'<span class="letter-item-quote">回信针对你 '+esc(letterPlain(from).slice(0,24))+'…</span>':'')+
       ((l.blocks||[]).some(b=>b.t==='image')?'<span class="letter-item-img">'+ic('image',13)+' 含图片</span>':'')+
-      (!isSys&&dot?'<span class="letter-item-dot"></span>':'')+
+      (!isSystem&&dot?'<span class="letter-item-dot"></span>':'')+
     '</button>';
   };
   const byConv={};
-  (state.letters||[]).forEach(l=>{const k=l.toConvId||convs[0]&&convs[0].id||'_none';(byConv[k]||(byConv[k]=[])).push(l);});
-  const list=convs.map(c=>{
+  list.forEach(l=>{const k=l.toConvId||convs[0]&&convs[0].id||'_none';(byConv[k]||(byConv[k]=[])).push(l);});
+  return convs.map(c=>{
     const items=(byConv[c.id]||[]).slice().sort((a,b)=>a.ts-b.ts);
     if(!items.length)return '';
     return '<div class="letter-group"><div class="letter-group-title">'+esc(c.name||'对方')+'</div><div class="letter-list">'+items.map(letterItem).join('')+'</div></div>';
   }).join('');
-  return '<div class="letter-intro"><div class="letter-intro-title">收 信</div><p>系统会在 3 天周期内随机寄信；来信右上角标注查看状态。看完后隔 3 天开启新一轮寄信周期，来信可回复或存档。</p></div>'+
-    list;
 }
-/* v183：信件页固定左右两栏——左写信、右收信；两栏各自独立滚动。 */
+function letterInboxListHTML(){
+  const system=(state.letters||[]).filter(l=>l.role==='system');
+  return '<div class="letter-intro"><div class="letter-intro-title">收 信</div><p>系统会在 3 天周期内随机寄信；来信右上角标注查看状态。看完后隔 3 天开启新一轮寄信周期，来信可回复或存档。</p></div>'+
+    letterListByConv(system,'',true);
+}
+/* v211：书信页逐级返回——写信表单→发信前来源列表；往来详情→对应列表；列表→双板块首页 */
+function letterBackOneLevel(){
+  if(ui.letterComposeOpen){guardComposeExit(()=>{ui.letterComposeOpen=false;ui.letterDraft=null;ui.letterReplyTo=null;renderLetters();});return;}
+  if(ui.letterView==='thread'||ui.letterView==='incoming'){
+    ui.letterView=ui.letterListFrom==='inboxlist'?'inboxlist':'sentlist';
+    ui.letterActiveId=null;ui.letterQuoteExpanded=false;renderLetters();return;
+  }
+  ui.letterView='home';ui.letterActiveId=null;ui.letterQuoteExpanded=false;renderLetters();
+}
+/* v211：书信页改为上下两个横向板块——首页「写信」「收信」各占一整行，点击进入对应往来列表。
+   letterView: home(双板块首页) / sentlist(用户寄出往来) / inboxlist(系统寄出来信) / thread(寄出详情) / incoming(来信详情)。
+   写信表单仍由右上角铅笔触发，覆盖正文区；回信/存档/草稿等既有逻辑全部保留。 */
 function renderLetters(){
   updateLetterBadge();
   let active=(state.letters||[]).find(l=>l.id===ui.letterActiveId);
+  /* 兼容旧 view 值 */
   if(ui.letterView==='reply'||ui.letterView==='sent'||ui.letterView==='compose'){
     active=active&&active.role==='system'?(state.letters||[]).find(x=>x.id===active.toId):active;
-    ui.letterView=active&&active.role==='user'?'thread':'list';
-    if(ui.letterView==='list')ui.letterActiveId=null;
+    ui.letterView=active&&active.role==='user'?'thread':'sentlist';
+    if(ui.letterView==='sentlist')ui.letterActiveId=null;
   }
   if(ui.letterView==='incoming'){
     if(!active||active.role!=='system'||active.kind!=='proactive'){
-      ui.letterView='list';ui.letterActiveId=null;
+      ui.letterView='inboxlist';ui.letterActiveId=null;
     }
   }else if(ui.letterView==='thread'){
-    if(!active||active.role!=='user'){ui.letterView='list';ui.letterActiveId=null;}
-  }else ui.letterView='list';
-  const inboxHTML=ui.letterView==='incoming'&&active?letterIncomingThreadHTML(active)
-    :(ui.letterView==='thread'&&active?letterThreadInnerHTML(active):letterInboxListHTML());
-  const composeHTML=ui.letterComposeOpen?letterComposeInnerHTML():letterComposeTeaserHTML();
-  const unread=(state.letters||[]).filter(l=>l.role==='system'&&!l.read).length;
-  $('#screen-letters').innerHTML=topbar('书 信','<button class="icon-btn" data-act="letter-compose" aria-label="写信">'+ic('edit',21)+'</button>')+
-    '<div class="letter-split">'+
-      '<section class="letter-pane letter-pane-compose"><div class="letter-pane-head">写 信</div><div class="letter-pane-scroll letter-compose-scroll">'+composeHTML+'</div></section>'+
-      '<section class="letter-pane letter-pane-inbox"><div class="letter-pane-head">收 信'+(unread?'<span class="letter-pane-badge">'+unread+'</span>':'')+'</div><div class="letter-pane-scroll letter-inbox-scroll">'+inboxHTML+'</div></section>'+
-    '</div>';
+    if(!active||active.role!=='user'){ui.letterView=ui.letterListFrom||'sentlist';ui.letterActiveId=null;}
+  }else if(ui.letterView!=='home'&&ui.letterView!=='sentlist'&&ui.letterView!=='inboxlist')ui.letterView='home';
+  /* 返回目标：从收信往来进入的详情退回 inboxlist，其余退回 sentlist */
+  const backView=()=>ui.letterListFrom==='inboxlist'?'inboxlist':'sentlist';
+  const title=ui.letterComposeOpen?'写 信'
+    :ui.letterView==='incoming'?'收 信 · 往来'
+    :ui.letterView==='thread'?'写 信 · 往来'
+    :ui.letterView==='sentlist'?'写 信':ui.letterView==='inboxlist'?'收 信':'书 信';
+  let body;
+  if(ui.letterComposeOpen)body=letterComposeInnerHTML();
+  else if(ui.letterView==='incoming'&&active)body=letterIncomingThreadHTML(active);
+  else if(ui.letterView==='thread'&&active)body=letterThreadInnerHTML(active);
+  else if(ui.letterView==='sentlist')body=letterSentListHTML();
+  else if(ui.letterView==='inboxlist')body=letterInboxListHTML();
+  else body=letterHomeHTML();
+  /* 非首页正文区顶部加返回条，回到来源列表 */
+  const backBar=(ui.letterComposeOpen||ui.letterView==='thread'||ui.letterView==='incoming'||ui.letterView==='sentlist'||ui.letterView==='inboxlist')
+    ?'<div class="letter-subbar"><button class="letter-subbar-back" data-act="letter-back">'+ic('back',17)+'<span>返回书信</span></button></div>':'';
+  $('#screen-letters').innerHTML=topbar(title,'<button class="icon-btn" data-act="letter-compose" aria-label="写信">'+ic('edit',21)+'</button>')+
+    backBar+'<div class="letter-scroll letter-body">'+body+'</div>';
+  /* 供回归测试读取当前返回目标 */
+  $('#screen-letters').dataset.backView=backView();
 }
 function renderScreen(name){
   updateLetterBadge();updateConvTabBadge();
@@ -5051,7 +5098,7 @@ function doRenderCurrent(){
      先记录实际容器的滚动位置，重建后恢复，避免编辑/删除后弹回顶部。 */
   /* v183：书信页左右两栏各自滚动，分别记录/恢复，避免重渲染后其中一栏跳回顶部 */
   const sels=ui.screen==='letters'
-    ?['#screen-letters .letter-compose-scroll','#screen-letters .letter-inbox-scroll']
+    ?['#screen-letters .letter-body']
     :['#screen-'+ui.screen+' .scroll-area, #screen-'+ui.screen+' .card-list, #screen-'+ui.screen+' .cal-scroll'];
   const positions=sels.map(s=>{const el=$(s);return el?el.scrollTop:0;});
   renderScreen(ui.screen);
@@ -5122,7 +5169,12 @@ function openCardEditor(text,id){
   /* v110：独立专属字卡库里新增/编辑时，归属固定为当前联系人，不显示分组下拉 */
   const own=isOwnScreen()?ownConv():null;
   const ownName=own?(own.name||'对方'):'';
-  const cur=own?contactGroupName(own):(card?card.group:'默认');
+  /* v213：公用字卡库手动新增时，分组下拉自动带入当前选中的具体分组；
+     「全部分组」或已删除/特殊的分组没有对应目标，仍回退「默认」。 */
+  const publicGroup=(ui.cardGroup&&ui.cardGroup!=='全部'&&
+    state.groups.some(g=>g.name===ui.cardGroup&&!isSpecialGroup(g.name)&&!isContactGroup(g.name)))
+    ?ui.cardGroup:'默认';
+  const cur=own?contactGroupName(own):(card?card.group:publicGroup);
   /* 编辑已有字卡仍是单张替换；新增时可一次选择多张，全部自动归入表情包分组 */
   ui.cardImages=card&&card.image?[card.image]:[];
   const prev=cardImagesPrevHTML();
@@ -5323,15 +5375,18 @@ const ACTIONS={
   'keepalive-test':()=>{runKeepAliveExample();},
   'back':()=>{
     if(ui.screen==='letters'&&ui.letterComposeOpen){guardComposeExit(()=>{ui.letterComposeOpen=false;ui.letterDraft=null;ui.letterReplyTo=null;renderLetters();});return;}
-    if(ui.screen==='letters'&&ui.letterView!=='list'){ui.letterView='list';ui.letterActiveId=null;ui.letterQuoteExpanded=false;renderLetters();return;}
+    if(ui.screen==='letters'&&ui.letterView!=='home'){letterBackOneLevel();return;}
     if(ui.screen==='owncards'){ui.ownConvId=null;ui.query='';ui.selected.clear();ui.ownFilter=TEXT_MODULE;ui.ownGroup='默认';go('chat');return;}
     go(ui.screen==='chat'?(ui.chatFrom||'conversations'):(ui.screen==='inspiration'?'cards':'conversations'));
   },
-  'letter-back':()=>{ui.letterView='list';ui.letterActiveId=null;ui.letterQuoteExpanded=false;renderLetters();},
-  'letter-compose':()=>{ui.letterTo=(diaryConvIds()[0]||null);ui.letterDraft=loadLetterDraft(ui.letterTo);ui.letterComposeOpen=true;ui.letterReplyTo=null;ui.letterQuoteExpanded=false;renderLetters();},
+  /* v211：详情/列表逐级返回——详情先看 letterListFrom 回到来源列表，列表再回双板块首页 */
+  'letter-back':()=>letterBackOneLevel(),
+  'letter-sent-list':()=>{ui.letterView='sentlist';ui.letterActiveId=null;ui.letterListFrom='sentlist';ui.letterQuoteExpanded=false;renderLetters();},
+  'letter-inbox-list':()=>{ui.letterView='inboxlist';ui.letterActiveId=null;ui.letterListFrom='inboxlist';ui.letterQuoteExpanded=false;renderLetters();},
+  'letter-compose':()=>{ui.letterTo=(diaryConvIds()[0]||null);ui.letterDraft=loadLetterDraft(ui.letterTo);ui.letterComposeOpen=true;ui.letterReplyTo=null;ui.letterListFrom=ui.letterView==='inboxlist'||ui.letterView==='incoming'?'inboxlist':'sentlist';ui.letterQuoteExpanded=false;renderLetters();},
   'letter-draft-open':t=>{
     const cid=t.dataset.id;if(!convById(cid))return;
-    ui.letterTo=cid;ui.letterDraft=loadLetterDraft(cid);ui.letterComposeOpen=true;ui.letterReplyTo=null;ui.letterQuoteExpanded=false;renderLetters();
+    ui.letterTo=cid;ui.letterDraft=loadLetterDraft(cid);ui.letterComposeOpen=true;ui.letterReplyTo=null;ui.letterListFrom='sentlist';ui.letterQuoteExpanded=false;renderLetters();
   },
   'letter-draft-del':t=>{
     const cid=t.dataset.id;if(!cid||!state.letterDrafts||!state.letterDrafts[cid])return;
@@ -5347,6 +5402,8 @@ const ACTIONS={
   'letter-open':t=>{
     const id=t.dataset.id,l=(state.letters||[]).find(x=>x.id===id);if(!l)return;
     ui.letterQuoteExpanded=false;
+    /* v211：从收信列表进入的往来，返回时回到收信列表 */
+    ui.letterListFrom=(l.role==='system'||ui.letterView==='inboxlist')?'inboxlist':'sentlist';
     if(l.role==='system'&&!l.toId){
       /* v183：系统主动来信直接进入来信往来，右上角显示已查看 */
       ui.letterActiveId=l.id;ui.letterView='incoming';
@@ -5365,11 +5422,12 @@ const ACTIONS={
     if(!l||l.archived)return;
     markLetterRead(l.id);
     ui.letterReplyTo=l.id;
+    ui.letterListFrom='inboxlist';
     ui.letterTo=convById(l.toConvId)?l.toConvId:(diaryConvIds()[0]||null);
     ui.letterDraft=loadLetterDraft(ui.letterTo);
     ui.letterComposeOpen=true;ui.letterQuoteExpanded=false;
     renderLetters();
-    const ta=$('#screen-letters .letter-compose-scroll textarea');safeFocus(ta);
+    const ta=$('#screen-letters .letter-body textarea');safeFocus(ta);
   },
   'letter-incoming-archive':()=>{
     const l=(state.letters||[]).find(x=>x.id===ui.letterActiveId&&x.role==='system');
@@ -5384,13 +5442,13 @@ const ACTIONS={
     /* v189：存档让这封信的往来终止，但「系统主动寄信」是联系人级周期，不受单封存档影响。
        未查看就存档时同样立即刷新下一周期，避免周期停在 pending 而永不再来信。 */
     if(l.kind==='proactive'&&cid&&convById(cid))startNextProactiveCycle(cid,Date.now());
-    ui.letterView='list';ui.letterActiveId=null;
+    ui.letterView='inboxlist';ui.letterActiveId=null;
     recountLetterUnread();saveState();renderLetters();toast('已存档，这封信不再有往来');
   },
   'letter-quote-toggle':()=>{
-    const sc=$('#screen-letters .letter-inbox-scroll');const top=sc?sc.scrollTop:0;
+    const sc=$('#screen-letters .letter-body');const top=sc?sc.scrollTop:0;
     ui.letterQuoteExpanded=!ui.letterQuoteExpanded;renderLetters();
-    const sc2=$('#screen-letters .letter-inbox-scroll');if(sc2)sc2.scrollTop=top;
+    const sc2=$('#screen-letters .letter-body');if(sc2)sc2.scrollTop=top;
   },
   'letter-archive':()=>{
     const l=(state.letters||[]).find(x=>x.id===ui.letterActiveId&&x.role==='user');
@@ -5835,8 +5893,13 @@ const ACTIONS={
     const catSel=$('[data-role=card-cat]',box);
     const cat=inOwn?(image?STICKER_GROUP:(catSel&&OWN_CATS.indexOf(catSel.value)>=0?catSel.value:ui.ownFilter)):null;
     const subSel=$('[data-role=card-subgroup]',box);
-    let subgroup=inOwn&&subSel&&ownGroupsOf(oc.id).some(g=>g.name===subSel.value)?subSel.value:ownFallbackGroup(oc.id);
-    if(inOwn&&subgroup===OWN_DEFAULT_GROUP&&ownDefaultWasRemoved(oc.id))subgroup=ownFallbackGroup(oc.id);
+    /* v212：非专属场景没有 oc，不能在三元兜底分支里无条件读取 oc.id；
+       否则从字卡库手动新增文字/图片时 card-save 直接抛错，表现为点击保存无效。 */
+    let subgroup=OWN_DEFAULT_GROUP;
+    if(inOwn){
+      subgroup=(subSel&&ownGroupsOf(oc.id).some(g=>g.name===subSel.value))?subSel.value:ownFallbackGroup(oc.id);
+      if(subgroup===OWN_DEFAULT_GROUP&&ownDefaultWasRemoved(oc.id))subgroup=ownFallbackGroup(oc.id);
+    }
     const id=t.dataset.id;
     if(id){
       const text=raw.trim();
@@ -6240,7 +6303,7 @@ function purgeConversation(id){
   const goneLetterIds=new Set((state.letters||[]).filter(l=>l.toConvId===id).map(l=>l.id));
   state.letters=(state.letters||[]).filter(l=>l.toConvId!==id);
   goneLetterIds.forEach(lid=>{clearTimeout(ui.letterTimers[lid]);delete ui.letterTimers[lid];});
-  if(goneLetterIds.has(ui.letterActiveId)){ui.letterActiveId=null;ui.letterView='list';}
+  if(goneLetterIds.has(ui.letterActiveId)){ui.letterActiveId=null;ui.letterView='home';}
   if(goneLetterIds.has(ui.letterReplyTo))ui.letterReplyTo=null;
   clearProactiveTimer(id);
   if(state.letterProactive)delete state.letterProactive[id];

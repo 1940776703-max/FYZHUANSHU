@@ -299,47 +299,53 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
 .letter-archive-wrap{display:flex;justify-content:center;margin:24px 4px 8px}
 .letter-archive-wrap .btn{flex:0 1 auto;min-width:200px;display:inline-flex;align-items:center;justify-content:center;gap:7px;font-size:11px}
 .letter-archived{display:flex;align-items:center;justify-content:center;gap:7px;margin:24px 4px 8px;padding:9px 12px;border:1px solid var(--line);border-radius:12px;font-size:11px;color:var(--muted)}
-/* v183：书信页左写信 / 右收信双栏，两栏独立滚动，互不覆盖 */
-.letter-split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);flex:1;min-height:0;overflow:hidden}
-.letter-pane{display:flex;flex-direction:column;min-width:0;min-height:0}
-.letter-pane+.letter-pane{border-left:1px solid var(--line)}
-.letter-pane-head{height:34px;min-height:34px;display:flex;align-items:center;justify-content:center;gap:6px;border-bottom:1px solid var(--line);font-size:11px;letter-spacing:.24em;color:var(--muted)}
-.letter-pane-badge{min-width:15px;height:15px;padding:0 4px;border-radius:8px;background:var(--text);color:var(--bg);font-size:9px;line-height:15px;text-align:center;letter-spacing:0}
-.letter-pane-scroll{flex:1;min-height:0;overflow-y:auto;padding:4px 11px 40px;-webkit-overflow-scrolling:touch}
-.letter-pane .letter-compose-head{padding:14px 0 8px}
-.letter-pane .letter-compose-title{font-size:11px;letter-spacing:.16em}
-.letter-pane .letter-compose-hint{font-size:9px;line-height:1.65}
-.letter-pane .chip-row{gap:5px}
-.letter-pane .letter-to-row{padding:2px 0 6px}
-.letter-pane .chip{font-size:10px;padding:5px 9px}
-.letter-pane .letter-textarea{min-height:64px;padding:9px 10px;border-radius:10px;font-size:16px}
-.letter-pane .letter-addimg{font-size:9px;padding:4px 7px}
-.letter-pane .letter-compose-foot{flex-direction:column;gap:7px;margin-top:12px}
-.letter-pane .letter-compose-foot .btn{width:100%;font-size:11px;padding:9px 6px}
-.letter-pane .letter-intro{padding:14px 0 4px}
-.letter-pane .letter-intro-title{font-size:11px;letter-spacing:.24em}
-.letter-pane .letter-intro p{font-size:9px;line-height:1.65}
-.letter-pane .letter-group-title{font-size:10px}
-.letter-pane .letter-list{gap:7px;margin-top:10px}
-.letter-pane .letter-item{padding:10px;border-radius:11px;gap:4px}
-.letter-pane .letter-item-head{font-size:10px;gap:4px}
-.letter-pane .letter-item-head>span:first-child{flex-wrap:wrap;gap:4px}
-.letter-pane .letter-item-tag{font-size:8px;padding:1px 4px;letter-spacing:.02em}
-.letter-pane .letter-item-tag.seen{color:var(--muted);border-color:var(--line)}
-.letter-pane .letter-item-tag.unseen{color:var(--text);border-color:var(--line-strong)}
-.letter-pane .letter-item-time{font-size:8px}
-.letter-pane .letter-item-preview{font-size:11px}
-.letter-pane .letter-item-quote{font-size:9px}
-.letter-pane .letter-reply-card{padding:14px 12px;border-radius:12px}
-.letter-pane .letter-reply-text,.letter-pane .letter-sent-text{font-size:12px;line-height:1.8}
-.letter-pane .letter-seal{width:28px;height:28px;margin-bottom:10px}
-.letter-pane .letter-thread-sep{margin:14px 0 10px;font-size:9px}
-.letter-pane .letter-archive-wrap{flex-wrap:wrap;gap:7px;margin:16px 0 6px}
-.letter-pane .letter-archive-wrap .btn{flex:1 1 100%;min-width:0;font-size:11px;padding:8px 6px}
-.letter-pane .letter-draftbox-title{font-size:10px}
-.letter-pane .letter-draft-card{padding:10px;gap:7px}
-.letter-pane .letter-draft-name{font-size:11px}
-.letter-pane .letter-draft-preview{font-size:10px}
+/* v211：书信页改为上下两个横向板块——首页「写信」「收信」各占满一行，点击进入对应往来列表 */
+.letter-body{flex:1;min-height:0;overflow-y:auto;padding:0 14px 40px;-webkit-overflow-scrolling:touch}
+.letter-subbar{display:flex;align-items:center;height:38px;min-height:38px;border-bottom:1px solid var(--line);margin:0 -14px;padding:0 14px}
+.letter-subbar-back{display:inline-flex;align-items:center;gap:5px;border:0;background:none;color:var(--muted);font-size:11px;padding:4px 0}
+.letter-subbar-back span{font-size:11px}
+.letter-home{display:flex;flex-direction:column;gap:14px;padding:18px 0 4px}
+.letter-tile{position:relative;display:flex;flex-direction:column;gap:9px;width:100%;text-align:left;padding:20px 18px;border:1px solid var(--line);border-radius:16px;background:var(--surface)}
+.letter-tile:active{background:var(--surface-2)}
+.letter-tile-title{font-size:14px;letter-spacing:.3em;color:var(--text)}
+.letter-tile-desc{font-size:11px;line-height:1.75;color:var(--muted);padding-right:16px}
+.letter-tile-foot{display:flex;align-items:center;gap:8px;font-size:10px;color:var(--muted)}
+.letter-tile-badge{min-width:16px;height:16px;padding:0 4px;border-radius:8px;background:var(--text);color:var(--bg);font-size:9px;line-height:16px;text-align:center;letter-spacing:0}
+.letter-tile-arrow{position:absolute;right:16px;top:22px;color:var(--muted);transform:rotate(180deg)}
+.letter-tile-arrow svg{width:18px;height:18px}
+.letter-body .letter-compose-head{padding:18px 0 10px}
+.letter-body .letter-compose-title{font-size:14px;letter-spacing:.2em}
+.letter-body .letter-compose-hint{font-size:11px;line-height:1.7}
+.letter-body .chip-row{gap:7px}
+.letter-body .letter-to-row{padding:2px 0 8px}
+.letter-body .chip{font-size:11px;padding:6px 11px}
+.letter-body .letter-textarea{min-height:84px;padding:11px 12px;border-radius:10px;font-size:16px}
+.letter-body .letter-addimg{font-size:10px;padding:5px 8px}
+.letter-body .letter-compose-foot{gap:10px;margin-top:16px}
+.letter-body .letter-compose-foot .btn{font-size:12px;padding:11px 8px}
+.letter-body .letter-intro{padding:18px 0 4px}
+.letter-body .letter-intro-title{font-size:13px;letter-spacing:.28em}
+.letter-body .letter-intro p{font-size:11px;line-height:1.75}
+.letter-body .letter-group-title{font-size:11px}
+.letter-body .letter-list{gap:9px;margin-top:12px}
+.letter-body .letter-item{padding:14px 15px;border-radius:14px;gap:6px}
+.letter-body .letter-item-head{font-size:12px;gap:8px}
+.letter-body .letter-item-head>span:first-child{flex-wrap:wrap;gap:6px}
+.letter-body .letter-item-tag{font-size:9px;padding:2px 6px;letter-spacing:.04em}
+.letter-body .letter-item-tag.seen{color:var(--muted);border-color:var(--line)}
+.letter-body .letter-item-tag.unseen{color:var(--text);border-color:var(--line-strong)}
+.letter-body .letter-item-time{font-size:9px}
+.letter-body .letter-item-preview{font-size:12px}
+.letter-body .letter-item-quote{font-size:10px}
+.letter-body .letter-reply-card{padding:18px 16px;border-radius:14px}
+.letter-body .letter-reply-text,.letter-body .letter-sent-text{font-size:13px;line-height:1.85}
+.letter-body .letter-seal{width:32px;height:32px;margin-bottom:12px}
+.letter-body .letter-thread-sep{margin:18px 0 12px;font-size:10px}
+.letter-body .letter-archive-wrap{gap:10px;margin:20px 0 8px}
+.letter-body .letter-draftbox-title{font-size:11px}
+.letter-body .letter-draft-card{padding:12px;gap:8px}
+.letter-body .letter-draft-name{font-size:12px}
+.letter-body .letter-draft-preview{font-size:11px}
 
 /* ---------- chat ---------- */
 .chat-screen{height:100%;overflow:hidden;padding-bottom:0}
@@ -737,8 +743,7 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
 .cal-num{font-size:14px;line-height:1.1}
 .cal-lunar{font-size:8px;color:var(--muted);line-height:1.1;max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 /* 用户与系统的最新心情贴纸并排显示在格子右上角；各自只有一条时只显示一个 */
-.cal-emojis{position:absolute;top:1px;right:2px;display:flex;align-items:center;line-height:1;pointer-events:none}
-.cal-emoji{font-size:10px;line-height:1}
+/* v214：日历日期格不再渲染心情贴纸emoji，相关展示样式已移除；日记条目内 .diary-emoji 保留 */
 .diary-panel{margin:6px 16px 0;border-top:1px solid var(--line);padding-top:12px}
 .diary-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
 .diary-date{font-size:13px;letter-spacing:.04em}

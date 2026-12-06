@@ -20,9 +20,9 @@ function el(tag){
 }
 const chatBg=el('div'),chatScroll=el('div'),draft=el('textarea'),screenChat=el('div'),typingBar=el('div');
 chatBg.id='chat-bg';chatScroll.id='chat-scroll';draft.id='draft';screenChat.id='screen-chat';typingBar.id='typing-bar';
-const modalRoot=el('div'),toastRoot=el('div'),screenLetters=el('div'),appEl=el('div'),callRoot=el('div'),fileInput=el('div'),splashEl=el('div'),screenCards=el('div'),screenOwnCards=el('div');
-screenLetters.id='screen-letters';screenCards.id='screen-cards';screenOwnCards.id='screen-owncards';
-const byId={'chat-bg':chatBg,'chat-scroll':chatScroll,'draft':draft,'screen-chat':screenChat,'typing-bar':typingBar,'modal-root':modalRoot,'toast-root':toastRoot,'screen-letters':screenLetters,'screen-cards':screenCards,'screen-owncards':screenOwnCards,'app':appEl,'call-root':callRoot,'file-input':fileInput,'splash':splashEl};
+const modalRoot=el('div'),toastRoot=el('div'),screenLetters=el('div'),appEl=el('div'),callRoot=el('div'),fileInput=el('div'),splashEl=el('div'),screenCards=el('div'),screenOwnCards=el('div'),screenCalendar=el('div');
+screenLetters.id='screen-letters';screenCards.id='screen-cards';screenOwnCards.id='screen-owncards';screenCalendar.id='screen-calendar';
+const byId={'chat-bg':chatBg,'chat-scroll':chatScroll,'draft':draft,'screen-chat':screenChat,'typing-bar':typingBar,'modal-root':modalRoot,'toast-root':toastRoot,'screen-letters':screenLetters,'screen-cards':screenCards,'screen-owncards':screenOwnCards,'screen-calendar':screenCalendar,'app':appEl,'call-root':callRoot,'file-input':fileInput,'splash':splashEl};
 const document={querySelector:s=>s&&s[0]==='#'?(byId[s.slice(1)]||null):null,querySelectorAll:()=>[],
   addEventListener(){},activeElement:draft,documentElement:el('html'),body:el('body'),head:el('head'),createElement:el};
 const store={};
@@ -76,8 +76,11 @@ globalThis.__harness={
     state.config.notifySoundEnabled=false;state.config.notify=false;
   },
   letterHTML:()=>{renderLetters();return screenLetters.innerHTML;},
+  homeHTML:()=>letterHomeHTML(),
+  sentListHTML:()=>letterSentListHTML(),
   composeHTML:()=>letterComposeInnerHTML(),
   inboxHTML:()=>letterInboxListHTML(),
+  backView:()=>screenLetters.dataset.backView,
   incomingHTML:(id)=>{const l=(state.letters||[]).find(x=>x.id===id);return l?letterIncomingThreadHTML(l):'';},
   sendProactive:(cid)=>sendProactiveLetter(cid),
   proactive:(cid)=>state.letterProactive&&state.letterProactive[cid],
@@ -130,10 +133,56 @@ globalThis.__harness={
   stripEmoji:(t)=>stripEmoji(t),
   wordStatModalHTML:()=>{showWordStatModal();return $('#modal-root').innerHTML;},
   setWordStatConv:(id)=>{ui.wordStatConv=id;},
+  calendarHTML:()=>{
+    state.conversations=[{id:'c1',type:'single',name:'甲',messages:[],inspOwn:false,background:null}];
+    state.diary={'2026-12-06':{entries:[{id:'d1',who:'self',emoji:'😆',status:'开心',text:'日历贴纸测试',ts:Date.now(),convId:'c1'}]}};
+    ui.screen='calendar';ui.calYear=2026;ui.calMonth=12;ui.calDay='2026-12-06';
+    renderCalendar();
+    return $('#screen-calendar').innerHTML;
+  },
   setConversations:(list)=>{state.conversations=list;},
   onChange:(role,value)=>onChange({target:{dataset:{role:role},value:value,matches:()=>false}}),
   reactionEmojis:()=>REACTION_EMOJIS.slice(),
-  reactionPickerHTML:(id)=>{openReactionPicker(id);return $('#modal-root').innerHTML;}
+  reactionPickerHTML:(id)=>{openReactionPicker(id);return $('#modal-root').innerHTML;},
+  manualCardSave:(o)=>{
+    const opt=o||{};
+    if(opt.own){
+      state.cards=[];state.ownGroups={};state.ownDefaultRemoved={};
+      state.groups=[{name:'默认',blocked:false},{name:'表情包',blocked:false},{name:'emoji',blocked:false},{name:'拍一拍文案',blocked:false}];
+      state.conversations=[{id:'ownC',type:'single',name:'专属测试',messages:[],background:null}];
+      ui.screen='owncards';ui.ownConvId='ownC';ui.ownGroup='默认';ui.ownFilter=TEXT_MODULE;
+      ui.filter='默认';ui.query='';ui.selected.clear();ui.groupSelected.clear();ui.ownGroupSelected.clear();
+    }
+    else{
+      state.cards=[];state.groups=[{name:'默认',blocked:false},{name:'表情包',blocked:false},{name:'emoji',blocked:false},{name:'拍一拍文案',blocked:false}];
+      (opt.groupNames||[]).forEach(n=>state.groups.push({name:n,blocked:false}));
+      state.conversations=[{id:'c1',type:'single',name:'甲',messages:[],inspOwn:false,background:null}];
+      ui.screen='cards';ui.filter=TEXT_MODULE;ui.cardGroup=opt.cardGroup||'全部';ui.cardImages=[];ui.query='';ui.selected.clear();
+    }
+    openCardEditor(opt.text||'');
+    const modalHTML=$('#modal-root').innerHTML;
+    const groupMatch=modalHTML.match(/data-role="card-group"[^>]*>([\\s\\S]*?)<\\/select>/);
+    const selectedMatch=groupMatch&&groupMatch[1].match(/<option[^>]*\\bselected\\b[^>]*value="([^"]+)"/);
+    const autoGroup=selectedMatch?selectedMatch[1]:'默认';
+    const box={querySelector:s=>{
+      if(s==='[data-role=card-input]')return {value:opt.text||''};
+      if(s==='[data-role=card-group]')return {value:opt.group!==undefined?opt.group:autoGroup};
+      if(s==='[data-role=card-cat]')return {value:opt.cat||TEXT_MODULE};
+      if(s==='[data-role=card-subgroup]')return {value:opt.subgroup||'默认'};
+      return null;
+    }};
+    ACTIONS['card-save']({dataset:{id:opt.id||''},closest:()=>box});
+    return state.cards.slice();
+  },
+  cardEditorHTML:(opt)=>{
+    const o=opt||{};
+    state.cards=[];state.groups=[{name:'默认',blocked:false},{name:'表情包',blocked:false},{name:'emoji',blocked:false},{name:'拍一拍文案',blocked:false}];
+    (o.groupNames||[]).forEach(n=>state.groups.push({name:n,blocked:false}));
+    state.conversations=[{id:'c1',type:'single',name:'甲',messages:[],inspOwn:false,background:null}];
+    ui.screen='cards';ui.filter=TEXT_MODULE;ui.cardGroup=o.cardGroup||'全部';ui.cardImages=[];ui.query='';ui.selected.clear();
+    openCardEditor('');
+    return $('#modal-root').innerHTML;
+  }
 };
 `;
 vm.runInContext(body,context,{filename:'app.js'});
@@ -351,8 +400,10 @@ h.state().cards=[{id:'lc1',text:'字卡甲',image:null,group:'默认',createdAt:
 h.state().inspiration=[];h.state().spellWords=[];
 h.lettersReset();
 const splitHTML=h.letterHTML();
-check('书信页固定左右分区（左写信右收信）',
-  splitHTML.includes('letter-pane-compose')&&splitHTML.includes('letter-pane-inbox')&&
+check('书信首页上下两个横向板块（上写信下收信）',
+  splitHTML.includes('letter-home')&&splitHTML.includes('letter-tile')&&
+  splitHTML.includes('data-act="letter-sent-list"')&&splitHTML.includes('data-act="letter-inbox-list"')&&
+  splitHTML.indexOf('letter-sent-list')<splitHTML.indexOf('letter-inbox-list')&&
   splitHTML.includes('>写 信<')&&splitHTML.includes('>收 信<'));
 h.setLetterUI({letterComposeOpen:false});
 check('写信引导区已去掉开始写信按钮且顶栏写信入口保留',
@@ -360,8 +411,9 @@ check('写信引导区已去掉开始写信按钮且顶栏写信入口保留',
 check('收信区空列表不再显示「还没有信件」',
   h.state().letters.length===0&&!h.inboxHTML().includes('还没有信件')&&h.inboxHTML().includes('收 信'));
 h.setLetterUI({letterComposeOpen:true});
-check('写信表单留在左栏且右栏收信区独立存在',
-  h.composeHTML().includes('data-role="letter-text"')&&h.letterHTML().includes('letter-inbox-scroll'));
+check('写信表单在正文区渲染且保留铅笔入口',
+  h.composeHTML().includes('data-role="letter-text"')&&h.letterHTML().includes('letter-body')&&
+  h.letterHTML().includes('data-act="letter-compose"'));
 h.setLetterUI({letterComposeOpen:false,letterView:'list',letterActiveId:null});
 const savedCards=h.state().cards;
 h.state().cards=[];
@@ -394,7 +446,7 @@ check('回信记录来源来信与往来线程',
   !!myReply&&myReply.threadId===incoming.id&&myReply.blocks[0].v==='我的回信');
 h.act('letter-incoming-archive');
 check('已存档来信终止整条往来线程',
-  incoming.archived===true&&incoming.read===true&&myReply.archived===true&&myReply.replyAt===0&&h.ui().letterView==='list');
+  incoming.archived===true&&incoming.read===true&&myReply.archived===true&&myReply.replyAt===0&&h.ui().letterView==='inboxlist');
 h.proactive('c1').cycleStartAt=123456;
 h.normalize();
 check('normalize 保留系统寄信周期与来信查看状态',
@@ -763,6 +815,52 @@ h.setWordStatConv('wc2');
 h.purge('wc2');
 check('v208 删除统计对象联系人后自动回退全部',h.ui().wordStatConv==='');
 
+/* ---- v211 书信首页上下双板块，写信/收信各自进入对应往来列表 ---- */
+h.lettersReset();
+h.state().conversations=[{id:'c1',type:'single',name:'甲',messages:[],inspOwn:false,background:null}];
+h.state().letters=[
+  {id:'u1',role:'user',toConvId:'c1',blocks:[{t:'text',v:'我的信'}],ts:Date.now()-10000,archived:false},
+  {id:'s1',role:'system',kind:'reply',toConvId:'c1',toId:'u1',text:'对方回信',count:10,ts:Date.now()-8000,read:false,archived:false},
+  {id:'s2',role:'system',kind:'proactive',toConvId:'c1',text:'系统来信',count:12,ts:Date.now()-6000,read:false,archived:false}
+];
+h.setLetterUI({letterView:'home',letterActiveId:null,letterComposeOpen:false});
+const home211=h.homeHTML();
+check('v211 首页两个板块含各自说明与数量角标',
+  (home211.match(/class="letter-tile"/g)||[]).length===2&&
+  home211.includes('封往来')&&home211.includes('封来信')&&home211.includes('letter-tile-badge')&&
+  home211.includes('12–24')&&home211.includes('3 天周期'));
+h.act('letter-sent-list');
+const sent211=h.sentListHTML(),sentView211=h.letterHTML();
+check('v211 写信板块只列用户寄出的信，不混入系统来信',
+  h.ui().letterView==='sentlist'&&sent211.includes('data-id="u1"')&&
+  !sent211.includes('data-id="s1"')&&!sent211.includes('data-id="s2"')&&
+  sentView211.includes('letter-body'));
+h.act('letter-inbox-list');
+const inbox211=h.inboxHTML();
+check('v211 收信板块只列系统寄出的信，不混入用户寄出的信',
+  h.ui().letterView==='inboxlist'&&inbox211.includes('data-id="s1"')&&inbox211.includes('data-id="s2"')&&
+  !inbox211.includes('data-id="u1"'));
+h.act('letter-open',{dataset:{id:'s2'}});
+check('v211 系统来信进入往来详情且记录来源为收信列表',
+  h.ui().letterView==='incoming'&&h.ui().letterListFrom==='inboxlist'&&
+  h.letterHTML().includes('letter-subbar'));
+h.act('letter-back');
+check('v211 来信详情返回收信列表',h.ui().letterView==='inboxlist');
+h.act('letter-back');
+check('v211 列表再返回双板块首页',h.ui().letterView==='home');
+h.act('letter-open',{dataset:{id:'u1'}});
+check('v211 用户寄出的信进入往来详情且来源为写信列表',
+  h.ui().letterView==='thread'&&h.ui().letterListFrom==='sentlist');
+h.act('letter-back');
+check('v211 寄出详情返回写信列表',h.ui().letterView==='sentlist');
+h.act('letter-back');
+h.act('letter-compose');
+check('v211 铅笔入口仍可直接写信并锁定来源',
+  h.ui().letterComposeOpen===true&&h.ui().letterListFrom==='sentlist'&&
+  h.letterHTML().includes('data-role="letter-text"'));
+h.act('letter-cancel');
+h.lettersReset();
+
 /* ---- v210 情绪反应面板 emoji 固定为指定 8 个 ---- */
 const expected210=['😆','😭','🥰','😎','😋','❤️','💢','👍'];
 const actual210=h.reactionEmojis();
@@ -773,6 +871,35 @@ const picker210=h.reactionPickerHTML('m1');
 check('v210 情绪反应面板渲染全部 8 个按钮',
   expected210.every(e=>picker210.includes('data-emoji="'+e+'"'))&&
   (picker210.match(/data-act="reaction-pick"/g)||[]).length===8);
+
+/* ---- v212 修复字卡库手动添加保存无效：非专属场景误读 oc.id 抛错 ---- */
+const saved212=h.manualCardSave({text:'手动添加回归测试\n第二行',group:'默认'});
+const savedTexts212=saved212.filter(c=>c.text==='手动添加回归测试'||c.text==='第二行');
+check('v212 字卡库手动输入文字可保存且按行入库',
+  savedTexts212.length===2&&savedTexts212.every(c=>c.group==='默认'&&!c.owner));
+const savedOwn212=h.manualCardSave({own:true,text:'专属手动保存测试',group:'默认'});
+check('v212 专属字卡手动保存仍落入当前联系人',
+  savedOwn212.length===1&&savedOwn212[0].text==='专属手动保存测试'&&savedOwn212[0].owner==='ownC'&&
+  savedOwn212[0].subgroup==='默认');
+
+/* ---- v213 手动添加字卡自动带入当前分组 ---- */
+const editor213=h.cardEditorHTML({cardGroup:'甜日常',groupNames:['甜日常']});
+check('v213 手动新增弹窗自动选中当前查看的具体分组',
+  /<option selected value="甜日常">甜日常<\/option>/.test(editor213)&&
+  !/<option selected value="默认">默认<\/option>/.test(editor213));
+const saved213=h.manualCardSave({text:'自动分组测试',cardGroup:'甜日常',groupNames:['甜日常']});
+check('v213 手动新增保存后落入当前分组',
+  saved213.length===1&&saved213[0].text==='自动分组测试'&&saved213[0].group==='甜日常');
+const fallback213=h.manualCardSave({text:'全部分组回退测试',cardGroup:'全部'});
+check('v213 全部分组时仍回退默认分组',
+  fallback213.length===1&&fallback213[0].group==='默认');
+
+/* ---- v214 日历日期格移除心情贴纸 emoji 展示 ---- */
+const calendar214=h.calendarHTML();
+check('v214 日历日期格不再渲染心情贴纸emoji模块',
+  !/cal-emoji|cal-emojis/.test(calendar214));
+check('v214 日记详情内仍显示心情emoji',
+  calendar214.includes('class="diary-emoji">😆</span>')&&calendar214.includes('日历贴纸测试'));
 
 if(testMode){
   check('?test=1 时写方法可用',typeof p.setScene==='function'&&typeof p.normalizeCheck==='function'&&typeof p.capture==='function');
