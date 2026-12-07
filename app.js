@@ -34,7 +34,8 @@
    在 index.html head 内联脚本最早时机执行并由 app.js 兜底，与网站主题无关。
    v226 跟进：iOS 主屏 App 运行中切系统深浅色无法无痕改状态栏（meta 只在加载时读、iOS 不认 theme-color），
    故检测系统偏好相对启动快照变化、且仅 iOS 独立 App 时，保存数据后 reload 一次让 head 脚本重设 meta；
-   普通浏览器/Android 不受影响。theme-color 维持静态双 media；v211-v216 的其它功能改动全部保留。 */
+   普通浏览器/Android 不受影响。theme-color 维持静态双 media；v211-v216 的其它功能改动全部保留。
+   v227 新增：拼字字库实时搜索——按关键字过滤拼字字卡并高亮命中词，编辑/删除仍作用于原词；搜索词不写存档。 */
 (function(){
 'use strict';
 
@@ -1179,7 +1180,7 @@ function flushSave(){
 function saveState(){clearTimeout(saveTimer);saveTimer=setTimeout(flushSave,100);}
 
 /* ----------------------------------------------------------- small pieces */
-const ui={screen:'conversations',convId:null,draft:'',draftConv:null,draftComposing:false,typing:false,typingConv:null,typingText:'正在输入',peek:new Set(),locatedId:null,selected:new Set(),groupSelected:new Set(),ownGroupSelected:new Set(),filter:TEXT_MODULE,cardGroup:'全部',query:'',moveTargets:[],pendingConfirm:null,replyTimers:{},replyBatch:{},userMsgTick:{},replyCheckTimers:{},proTimer:null,nextProactiveAt:0,keepAliveTimer:null,wakeLock:null,wakeLockGen:0,toastTimer:null,recording:null,voiceAudio:null,voicePlayingId:null,profileTarget:null,contactDraft:null,editingContactId:null,chatFrom:null,longPressAt:0,lastPokeTap:0,cardImages:[],cssDraft:null,quizDraft:null,quizEditingId:null,quizTimers:{},reactionTimers:{},quoteTarget:null,call:null,callTimer:null,callIncomingTimer:null,callConnectTimer:null,callAutoHangTimer:null,callMissTimer:null,callMiniDrag:null,plusOpen:false,calYear:0,calMonth:0,calDay:null,diaryEmoji:null,diaryStatus:null,diaryText:'',diaryTimer:null,diaryNextAt:0,letterDraft:null,letterTo:null,letterView:'list',letterListFrom:'',letterActiveId:null,letterTimers:{},letterQuoteExpanded:false,letterDraftExit:null,letterComposeOpen:false,letterReplyTo:null,letterContactId:null,letterFoldOpen:new Set(),keepAliveExampleAt:0,keepAliveExampleDue:0,ownConvId:null,ownFilter:TEXT_MODULE,ownGroup:'默认',inspFilter:'global',inputCache:{},wordStatMonth:'',wordStatConv:'',callLogPage:0,chatVisible:{},chatLoadingMore:false};
+const ui={screen:'conversations',convId:null,draft:'',draftConv:null,draftComposing:false,typing:false,typingConv:null,typingText:'正在输入',peek:new Set(),locatedId:null,selected:new Set(),groupSelected:new Set(),ownGroupSelected:new Set(),filter:TEXT_MODULE,cardGroup:'全部',query:'',moveTargets:[],pendingConfirm:null,replyTimers:{},replyBatch:{},userMsgTick:{},replyCheckTimers:{},proTimer:null,nextProactiveAt:0,keepAliveTimer:null,wakeLock:null,wakeLockGen:0,toastTimer:null,recording:null,voiceAudio:null,voicePlayingId:null,profileTarget:null,contactDraft:null,editingContactId:null,chatFrom:null,longPressAt:0,lastPokeTap:0,cardImages:[],cssDraft:null,quizDraft:null,quizEditingId:null,quizTimers:{},reactionTimers:{},quoteTarget:null,call:null,callTimer:null,callIncomingTimer:null,callConnectTimer:null,callAutoHangTimer:null,callMissTimer:null,callMiniDrag:null,plusOpen:false,calYear:0,calMonth:0,calDay:null,diaryEmoji:null,diaryStatus:null,diaryText:'',diaryTimer:null,diaryNextAt:0,letterDraft:null,letterTo:null,letterView:'list',letterListFrom:'',letterActiveId:null,letterTimers:{},letterQuoteExpanded:false,letterDraftExit:null,letterComposeOpen:false,letterReplyTo:null,letterContactId:null,letterFoldOpen:new Set(),keepAliveExampleAt:0,keepAliveExampleDue:0,ownConvId:null,ownFilter:TEXT_MODULE,ownGroup:'默认',spellQuery:'',inspFilter:'global',inputCache:{},wordStatMonth:'',wordStatConv:'',callLogPage:0,chatVisible:{},chatLoadingMore:false};
 /* v139：iOS 上中文输入法组合期间点击按钮会让输入框先失焦并把未上屏文本清空，
    导致 group-add 等从 DOM 读到空值而判定「请输入名称」。这里在 input / compositionend
    阶段把弹窗输入框的值实时缓存，按钮读取时以缓存兜底，避免 iOS 上添加分组失败。 */
@@ -3203,17 +3204,49 @@ function reconcileBackground(){
 }
 /* --------------------------------------------------------------- 拼字字库 */
 // 用户可添加、修改、删除，数量不限；系统拼字时从此处完全随机抽取，无概率权重
+/* v227：搜索只过滤展示，不改变 state.spellWords；结果保留原数组下标供编辑/删除使用 */
+function spellSearchResults(query){
+  const arr=state.spellWords||[];
+  const raw=String(query==null?ui.spellQuery:query);
+  const q=raw.trim().toLowerCase();
+  const out=[];
+  arr.forEach((w,i)=>{
+    const s=String(w==null?'':w);
+    if(!q||s.toLowerCase().indexOf(q)>=0)out.push({word:s,index:i});
+  });
+  return out;
+}
+function spellWordHighlightHTML(word,query){
+  const s=String(word==null?'':word);
+  const needle=String(query==null?'':query).trim();
+  if(!needle)return esc(s);
+  const lower=s.toLowerCase(),target=needle.toLowerCase();
+  let html='',from=0,pos;
+  while((pos=lower.indexOf(target,from))>=0){
+    html+=esc(s.slice(from,pos))+'<mark class="spell-hit">'+esc(s.slice(pos,pos+needle.length))+'</mark>';
+    from=pos+needle.length;
+  }
+  return html+esc(s.slice(from));
+}
 function renderSpellLibrary(){
   const arr=state.spellWords||[];
   const card=$('.modal-card.spell-library');if(!card)return;
   const hint=card.querySelector('.spell-hint'),grid=card.querySelector('.spell-grid'),title=card.querySelector('.spell-group-title');
-  if(title)title.textContent='我的拼字库 · '+arr.length+' 个';
-  if(grid)grid.innerHTML=arr.length?arr.map((w,i)=>'<span class="spell-word"><span class="spell-word-text">'+esc(w)+'</span><span class="spell-word-tools"><button class="spell-word-tool" data-act="spell-word-edit" data-idx="'+i+'" aria-label="修改">'+ic('edit',12)+'</button><button class="spell-word-tool danger" data-act="spell-word-del" data-idx="'+i+'" aria-label="删除">'+ic('trash',12)+'</button></span></span>').join(''):'<div class="spell-empty">字库为空，请在上方添加词汇</div>';
+  const search=card.querySelector('[data-role=spell-search]');
+  const raw=String(ui.spellQuery==null?'':ui.spellQuery);
+  const q=raw.trim();
+  const results=spellSearchResults(raw);
+  if(search&&search.value!==raw)search.value=raw;
+  if(title)title.textContent=q?('我的拼字库 · '+results.length+' / '+arr.length+' 个'):('我的拼字库 · '+arr.length+' 个');
+  if(grid)grid.innerHTML=results.length?results.map(r=>'<span class="spell-word"><span class="spell-word-text">'+spellWordHighlightHTML(r.word,q)+'</span><span class="spell-word-tools"><button class="spell-word-tool" data-act="spell-word-edit" data-idx="'+r.index+'" aria-label="修改">'+ic('edit',12)+'</button><button class="spell-word-tool danger" data-act="spell-word-del" data-idx="'+r.index+'" aria-label="删除">'+ic('trash',12)+'</button></span></span>').join(''):(arr.length?'<div class="spell-empty">没有找到匹配「'+esc(q)+'」的词汇</div>':'<div class="spell-empty">字库为空，请在上方添加词汇</div>');
   if(hint)hint.textContent='支持批量输入，每行一条。建议只添加简短词汇（6个字以内），mj在拼字时可能有些笨，字数越少他们越容易理解。数量不限，可自由添加、修改和删除；开启拼字后系统会从字库内完全随机抽取，人为无法操控。';
 }
-function openSpellLibrary(){
+/* resetQuery 仅用于从设置页全新打开；编辑取消/导入后复用同一搜索词，避免丢失定位 */
+function openSpellLibrary(resetQuery){
+  if(resetQuery===true)ui.spellQuery='';
   showModal('<div class="modal-card spell-library"><h3>拼字字库</h3>'+
     '<p class="modal-hint spell-hint"></p>'+
+    '<div class="spell-search-bar"><div class="search-wrap">'+ic('search',16)+'<input class="search-input" data-role="spell-search" type="search" value="'+esc(String(ui.spellQuery==null?'':ui.spellQuery))+'" placeholder="搜索拼字字卡" autocomplete="off"></div><button class="mini-btn" data-act="spell-search-clear">清空</button></div>'+
     '<div class="spell-add"><textarea class="text-input" data-role="spell-new" placeholder="输入要添加的词汇，每行一条" rows="2"></textarea><button class="btn primary" data-act="spell-word-add">添加</button>'+
       '<button class="mini-btn" data-act="spell-import">'+ic('upload',14)+'批量导入</button></div>'+
     '<div class="spell-scroll"><div class="spell-group"><div class="spell-group-title"></div><div class="spell-grid"></div></div></div>'+
@@ -5908,8 +5941,14 @@ const ACTIONS={
     highlightLocatedMessage(srcId);
   },
   'card-add':()=>openCardEditor(''),
-  'spell-open':()=>openSpellLibrary(),
+  'spell-open':()=>openSpellLibrary(true),
   'spell-library-reopen':()=>openSpellLibrary(),
+  'spell-search-clear':()=>{
+    ui.spellQuery='';
+    const card=$('.modal-card.spell-library'),inp=card&&card.querySelector('[data-role=spell-search]');
+    if(inp)inp.value='';
+    renderSpellLibrary();
+  },
   'spell-import':()=>alertBox('导入 TXT 词库','仅支持 .txt 文件。每行一个词汇，空行自动忽略；导入时自动去重，已有词汇不会被覆盖。',()=>pickFile('.txt,text/plain',doImportSpellTXT)),
   'spell-import-txt':()=>alertBox('导入 TXT 词库','仅支持 .txt 文件。每行一个词汇，空行自动忽略；导入时自动去重，已有词汇不会被覆盖。',()=>pickFile('.txt,text/plain',doImportSpellTXT)),
   'spell-word-add':()=>{
@@ -6550,6 +6589,7 @@ function onInput(e){
     const b=$('[data-val-for="'+t.dataset.bind+'"]');if(b)b.textContent=t.value+(t.dataset.unit||'');
   }
   if(t.dataset.role==='card-search'){ui.query=t.value;renderCardList();}
+  if(t.dataset.role==='spell-search'){ui.spellQuery=t.value;renderSpellLibrary();}
   if(t.dataset.role==='bubble-css'){ui.cssDraft=t.value;renderBubblePreview();}
   if(t.dataset.role==='quiz-title'&&ui.quizDraft)ui.quizDraft.title=t.value;
   if(t.dataset.role==='quiz-opt'&&ui.quizDraft)ui.quizDraft.options[Number(t.dataset.idx)]=t.value;

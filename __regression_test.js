@@ -23,7 +23,14 @@ chatBg.id='chat-bg';chatScroll.id='chat-scroll';draft.id='draft';screenChat.id='
 const modalRoot=el('div'),toastRoot=el('div'),screenLetters=el('div'),appEl=el('div'),callRoot=el('div'),fileInput=el('div'),splashEl=el('div'),screenCards=el('div'),screenOwnCards=el('div'),screenCalendar=el('div');
 screenLetters.id='screen-letters';screenCards.id='screen-cards';screenOwnCards.id='screen-owncards';screenCalendar.id='screen-calendar';
 const byId={'chat-bg':chatBg,'chat-scroll':chatScroll,'draft':draft,'screen-chat':screenChat,'typing-bar':typingBar,'modal-root':modalRoot,'toast-root':toastRoot,'screen-letters':screenLetters,'screen-cards':screenCards,'screen-owncards':screenOwnCards,'screen-calendar':screenCalendar,'app':appEl,'call-root':callRoot,'file-input':fileInput,'splash':splashEl};
-const document={querySelector:s=>s&&s[0]==='#'?(byId[s.slice(1)]||null):null,querySelectorAll:()=>[],
+/* v227：拼字字库弹窗的轻量 DOM 夹具，用于验证搜索过滤与编辑下标 */
+const spellCard=el('div'),spellHint=el('p'),spellGrid=el('div'),spellTitle=el('div'),spellSearch=el('input');
+spellCard.querySelector=s=>s==='.spell-hint'?spellHint:s==='.spell-grid'?spellGrid:s==='.spell-group-title'?spellTitle:s==='[data-role=spell-search]'?spellSearch:null;
+const document={querySelector:s=>{
+  if(s==='.modal-card.spell-library')return spellCard;
+  if(s==='[data-role=spell-search]')return spellSearch;
+  return s&&s[0]==='#'?(byId[s.slice(1)]||null):null;
+},querySelectorAll:()=>[],
   addEventListener(){},activeElement:draft,documentElement:el('html'),body:el('body'),head:el('head'),createElement:el};
 const store={};
 const ls={getItem:k=>store[k]||null,setItem:(k,v)=>{store[k]=String(v)},removeItem:k=>{delete store[k]}};
@@ -31,7 +38,7 @@ const location={search:testMode?'?test=1':'',hash:'#conversations',href:'http://
 const window={document,location,navigator:{userAgent:'node',wakeLock:null},matchMedia:()=>({matches:false,addEventListener(){},addListener(){}}),
   addEventListener(){},requestAnimationFrame:()=>0,indexedDB:undefined,innerWidth:400};
 window.window=window;
-const context={window,document,location,screenLetters,localStorage:ls,sessionStorage:ls,navigator:window.navigator,
+const context={window,document,location,screenLetters,spellSearch,spellTitle,spellGrid,localStorage:ls,sessionStorage:ls,navigator:window.navigator,
   setTimeout,clearTimeout,setInterval,clearInterval,requestAnimationFrame:window.requestAnimationFrame,
   console,URL,Blob:function(){},FileReader:function(){},Date,Math,JSON,Set,Map,Array,Object,String,Number,Boolean,Promise,RegExp,Error,parseInt,parseFloat,isNaN};
 vm.createContext(context);
@@ -55,6 +62,13 @@ globalThis.__harness={
   appearance:()=>applyAppearance(),
   statusBarStyleFor:(dark)=>statusBarStyleFor(dark),
   shouldReloadForSystemTheme:(s,b,n)=>shouldReloadForSystemTheme(s,b,n),
+  spellReset:()=>{state.spellWords=['甜蜜','春天','甜言','在吗'];ui.spellQuery='';spellSearch.value='';},
+  spellMatches:(q)=>spellSearchResults(q).map(r=>({word:r.word,index:r.index})),
+  spellHighlight:(w,q)=>spellWordHighlightHTML(w,q),
+  spellOpen:(fresh)=>{openSpellLibrary(fresh);return $('#modal-root').innerHTML;},
+  spellRender:()=>{renderSpellLibrary();return {title:spellTitle.textContent,grid:spellGrid.innerHTML,input:spellSearch.value};},
+  setSpellQuery:(q)=>{ui.spellQuery=q;spellSearch.value=q;renderSpellLibrary();return {title:spellTitle.textContent,grid:spellGrid.innerHTML};},
+  spellQuery:()=>ui.spellQuery,
   splashHide:()=>{const s=$('#splash');if(s)s.classList.add('hide');},
   html:(m)=>messageHTML(m),
   palettes:()=>PALETTES,
@@ -1060,6 +1074,48 @@ check('v215 存档读入前触发刷新不会用默认状态覆盖已有存档',
   persistGuard215.guarded.includes('SAVED_MARKER')&&!persistGuard215.guarded.includes('MEMORY_MARKER'));
 check('v215 存档就绪后写盘正常生效',
   !persistGuard215.after.includes('SAVED_MARKER')&&persistGuard215.after.includes('MEMORY_MARKER'));
+
+/* ---- v227：拼字字库实时搜索 ---- */
+h.spellReset();
+const spellOpen227=h.spellOpen(true);
+check('v227 拼字字库新增搜索框与清空按钮',
+  spellOpen227.includes('data-role="spell-search"')&&
+  spellOpen227.includes('placeholder="搜索拼字字卡"')&&
+  spellOpen227.includes('data-act="spell-search-clear"'));
+check('v227 搜索按词汇内容匹配并保留原数组下标',
+  JSON.stringify(h.spellMatches('甜'))==='[{"word":"甜蜜","index":0},{"word":"甜言","index":2}]'&&
+  h.spellMatches(' 春 ').length===1&&h.spellMatches('').length===4);
+const spellFiltered227=h.setSpellQuery('甜');
+check('v227 输入搜索词后只渲染命中字卡并高亮',
+  spellFiltered227.title==='我的拼字库 · 2 / 4 个'&&
+  spellFiltered227.grid.includes('<mark class="spell-hit">甜</mark>')&&
+  spellFiltered227.grid.includes('data-idx="2"')&&!spellFiltered227.grid.includes('data-idx="1"'));
+check('v227 命中高亮经过转义，避免注入',
+  h.spellHighlight('<img src=x>','<img')==='<mark class="spell-hit">&lt;img</mark> src=x&gt;');
+const spellNone227=h.setSpellQuery('不存在');
+check('v227 无匹配时显示空结果且不改动词库',
+  spellNone227.grid.includes('没有找到匹配「不存在」的词汇')&&h.state().spellWords.length===4);
+h.act('spell-search-clear');
+const spellCleared227=h.spellRender();
+check('v227 清空搜索恢复完整字库',
+  spellCleared227.input===''&&spellCleared227.title==='我的拼字库 · 4 个'&&
+  spellCleared227.grid.includes('data-idx="3"'));
+h.setSpellQuery('甜');h.act('spell-library-reopen');
+check('v227 编辑取消返回字库时保留搜索词',h.spellQuery()==='甜');
+h.act('spell-open');
+check('v227 从设置页重新打开字库时清空搜索词',h.spellQuery()==='');
+check('v227 搜索词不写入存档状态',JSON.stringify(h.state()).indexOf('spellQuery')<0);
+check('v227 保留原有拼字编辑/删除入口',
+  src.includes("data-act=\"spell-word-edit\" data-idx=\"'+r.index+'\"")&&
+  src.includes("data-act=\"spell-word-del\" data-idx=\"'+r.index+'\"")&&
+  typeof h.state().spellWords==='object');
+const sw227=fs.readFileSync('sw.js','utf8');
+check('v227 缓存名与资源版本同步',
+  html225.includes('style.css?v=227')&&html225.includes('app.js?v=227')&&
+  sw227.includes('duihua-shell-v227')&&sw227.includes('./style.css?v=227')&&
+  sw227.includes('./app.js?v=227'));
+check('v227 搜索条与高亮样式已加入',
+  cssText.includes('.spell-search-bar{')&&cssText.includes('.spell-hit{'));
 
 if(testMode){
   check('?test=1 时写方法可用',typeof p.setScene==='function'&&typeof p.normalizeCheck==='function'&&typeof p.capture==='function');

@@ -533,6 +533,12 @@ body.hide-tabs #toast-root{bottom:calc(36px + env(safe-area-inset-bottom))}
 .spell-add .text-input{flex:1;min-width:0;min-height:64px;resize:vertical;line-height:1.6}
 .spell-add .btn{flex:none;width:78px;white-space:nowrap;padding:0 8px;margin-top:2px}
 .spell-add .mini-btn{flex:none;height:34px;white-space:nowrap;margin-top:2px}
+/* v227：拼字字库搜索条与命中高亮 */
+.spell-search-bar{display:flex;gap:8px;align-items:center;margin-top:10px}
+.spell-search-bar .search-wrap{flex:1;min-width:0}
+.spell-search-bar .search-input{height:36px;padding-top:0;padding-bottom:0}
+.spell-search-bar .mini-btn{flex:none;height:36px;margin:0}
+.spell-hit{background:transparent;color:var(--accent);font-weight:700;text-decoration:underline;text-decoration-color:var(--accent);text-underline-offset:2px}
 .spell-group{margin-bottom:16px}
 .spell-group-title{font-size:11px;color:var(--muted);letter-spacing:.08em;margin-bottom:8px;padding-bottom:6px;border-bottom:1px solid var(--line)}
 .spell-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:7px}
